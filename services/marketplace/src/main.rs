@@ -9,8 +9,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     use notcho_marketplace::accounts::{Marketplace, Ports};
     use notcho_marketplace::adapters::{
-        DohDns, FsBlobs, GitHubOAuth, KeySigner, MemoryLimiter, NoVendor, OsRandom, StderrMailer,
-        SystemClock, http_client,
+        DohDns, FsBlobs, GitHubOAuth, KeySigner, NoVendor, OsRandom, StderrMailer, SystemClock,
+        http_client,
     };
     use notcho_marketplace::clamav::ClamScan;
     use notcho_marketplace::community::{Community, CommunityPorts};
@@ -39,7 +39,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             client,
             endpoint: "https://cloudflare-dns.com/dns-query".to_owned(),
         }),
-        limiter: Arc::new(MemoryLimiter::new(clock.clone())),
+        // In the database, so every instance shares the counts and a restart keeps them.
+        limiter: Arc::new(store.limiter(clock.clone())),
     };
     let site = std::env::var("MARKET_SITE")
         .unwrap_or_else(|_| "https://market.notchonotcho.dev".to_owned());

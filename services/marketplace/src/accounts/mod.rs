@@ -49,6 +49,11 @@ const MAX_NAME_CHARS: usize = 64;
 const MAX_URL_BYTES: usize = 2048;
 /// Recovery codes made at a time (NOT-529).
 const RECOVERY_CODES: usize = 10;
+/// The notice a recovery-code reset mails the account (NOT-536).
+const RESET_SUBJECT: &str = "Your notcho marketplace TOTP was turned off";
+const RESET_NOTICE: &str = "A recovery code just turned off TOTP on your notcho marketplace \
+account, and every other session and API token was signed out. If that wasn't you, sign in \
+and set up TOTP again at once.";
 
 /// Why a request failed; [`Error::code`] is the API's stable `code`.
 #[derive(Debug, Clone, PartialEq, Eq)]

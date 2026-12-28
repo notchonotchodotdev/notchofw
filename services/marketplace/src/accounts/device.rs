@@ -15,8 +15,13 @@ impl Marketplace {
             return Err(OAuthError::InvalidClient);
         }
         let scopes = publish_scopes(scope.split_whitespace()).ok_or(OAuthError::InvalidScope)?;
-        self.limit_start("device", ip)
-            .map_err(|_| OAuthError::RateLimited)?;
+        self.limit_start("device", ip).await.map_err(|error| {
+            if error == Error::RateLimited {
+                OAuthError::RateLimited
+            } else {
+                OAuthError::ServerError
+            }
+        })?;
         let device_code = self.secret(32);
         let user_code = self.user_code();
         let grant = DeviceGrant {

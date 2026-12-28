@@ -230,10 +230,16 @@ fn the_system_clock_and_randomness_are_live() {
 }
 
 #[tokio::test]
-async fn the_stderr_mailer_accepts_every_link() {
+async fn the_stderr_mailer_accepts_every_link_and_notice() {
     assert_eq!(
         StderrMailer
             .send_sign_in_link("ada@example.com", "https://x/sign-in?token=t")
+            .await,
+        Ok(())
+    );
+    assert_eq!(
+        StderrMailer
+            .send_notice("ada@example.com", "subject", "body")
             .await,
         Ok(())
     );

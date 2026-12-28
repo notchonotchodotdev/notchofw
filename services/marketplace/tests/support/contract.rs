@@ -279,26 +279,50 @@ async fn recovery(store: &dyn Store) {
         .set_recovery_codes("r1", &codes(&["h5", "h6", "h7"]))
         .await
         .unwrap();
-    assert!(!store.reset_totp("r1", "h1").await.unwrap());
+    for (id, owner) in [("rt1", "r1"), ("rt2", "r1"), ("rt3", "r2")] {
+        let mut kept = token(id, owner, &format!("{id}-hash"), 1);
+        kept.expires_at = None;
+        store.insert_token(&kept).await.unwrap();
+    }
+    let tokens = async |id: &str| -> Vec<String> {
+        let mut ids: Vec<String> = store
+            .tokens(id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert!(!store.reset_totp("r1", "h1", "rt1").await.unwrap());
     // Another account's code, or none, resets nothing.
-    assert!(!store.reset_totp("r1", "h4").await.unwrap());
-    assert!(!store.reset_totp("r1", "").await.unwrap());
+    assert!(!store.reset_totp("r1", "h4", "rt1").await.unwrap());
+    assert!(!store.reset_totp("r1", "", "rt1").await.unwrap());
     assert!(store.account("r1").await.unwrap().unwrap().totp_enabled);
-    // A code turns TOTP off and clears its secret; the account's other codes go with it.
-    assert!(store.reset_totp("r1", "h5").await.unwrap());
+    // A refused code ends no token.
+    assert_eq!(tokens("r1").await, ["rt1", "rt2"]);
+    // A code turns TOTP off and clears its secret; the account's other codes go with it, and
+    // its tokens but the one kept.
+    assert!(store.reset_totp("r1", "h5", "rt1").await.unwrap());
     let r1 = store.account("r1").await.unwrap().unwrap();
     assert_eq!(
         (r1.totp_secret, r1.totp_enabled, r1.totp_last_step),
         (None, false, 0)
     );
-    assert!(!store.reset_totp("r1", "h5").await.unwrap());
-    assert!(!store.reset_totp("r1", "h6").await.unwrap());
+    assert_eq!(tokens("r1").await, ["rt1"]);
+    assert_eq!(tokens("r2").await, ["rt3"]);
+    assert!(!store.reset_totp("r1", "h5", "rt1").await.unwrap());
+    assert!(!store.reset_totp("r1", "h6", "rt1").await.unwrap());
     // r2's TOTP and codes stay.
     assert!(store.account("r2").await.unwrap().unwrap().totp_enabled);
 
     // Two requests with the same code at the same time: exactly one uses it.
-    let (first, second) =
-        futures_join(store.reset_totp("r2", "h4"), store.reset_totp("r2", "h4")).await;
+    let (first, second) = futures_join(
+        store.reset_totp("r2", "h4", ""),
+        store.reset_totp("r2", "h4", ""),
+    )
+    .await;
     assert_eq!(
         [first.unwrap(), second.unwrap()]
             .iter()

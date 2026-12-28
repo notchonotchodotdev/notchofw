@@ -6,6 +6,8 @@
 mod support;
 
 use notcho_marketplace::accounts::{Error, hash};
+use std::sync::atomic::Ordering;
+
 use support::World;
 
 /// A code as shown: four groups of four base32 letters and digits.
@@ -33,12 +35,18 @@ async fn turning_totp_on_shows_ten_different_recovery_codes_stored_by_their_hash
     // The store holds the SHA-256 of the code without its dashes, never the code.
     let account = world.principal(&session).await.account.id;
     let typed = codes[3].replace('-', "");
-    assert!(!world.store.reset_totp(&account, &typed).await.unwrap());
-    assert!(!world.store.reset_totp(&account, &codes[3]).await.unwrap());
+    assert!(!world.store.reset_totp(&account, &typed, "").await.unwrap());
+    assert!(
+        !world
+            .store
+            .reset_totp(&account, &codes[3], "")
+            .await
+            .unwrap()
+    );
     assert!(
         world
             .store
-            .reset_totp(&account, &hash(&typed))
+            .reset_totp(&account, &hash(&typed), "")
             .await
             .unwrap()
     );
@@ -110,8 +118,8 @@ async fn a_used_recovery_code_doesnt_work_again() {
     let (session, _, codes) = world.developer_with_codes("ada@example.com").await;
     let account = world.principal(&session).await.account.id;
     let typed = hash(&codes[2].replace('-', ""));
-    assert!(world.store.reset_totp(&account, &typed).await.unwrap());
-    assert!(!world.store.reset_totp(&account, &typed).await.unwrap());
+    assert!(world.store.reset_totp(&account, &typed, "").await.unwrap());
+    assert!(!world.store.reset_totp(&account, &typed, "").await.unwrap());
 }
 
 #[tokio::test]
@@ -238,4 +246,108 @@ async fn two_resets_with_one_code_at_the_same_time_turn_totp_off_once() {
         world.market.reset_totp(&principal, &codes[0]),
     );
     assert_eq!([first, second].iter().filter(|r| r.is_ok()).count(), 1);
+}
+
+#[tokio::test]
+async fn a_reset_ends_the_accounts_other_sessions_and_api_tokens() {
+    let world = World::new();
+    let (session, secret, codes) = world.developer_with_codes("ada@example.com").await;
+    let other_session = world.session("ada@example.com").await;
+    let principal = world.principal(&session).await;
+    let token = world
+        .market
+        .create_token(
+            &principal,
+            "ci",
+            &["publish:*".to_owned()],
+            &world.code(&secret),
+        )
+        .await
+        .unwrap();
+    let bea = world.session("bea@example.com").await;
+    world
+        .market
+        .reset_totp(&principal, &codes[0])
+        .await
+        .unwrap();
+    // The session that reset it stays; the account's others and its API tokens are gone.
+    world.market.authenticate(&session).await.unwrap();
+    for gone in [&other_session, &token.token] {
+        assert_eq!(
+            world.market.authenticate(gone).await,
+            Err(Error::Unauthorized)
+        );
+    }
+    // Another account's session stays.
+    world.market.authenticate(&bea).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reset_mails_the_account_a_notice() {
+    let world = World::new();
+    let (session, _, codes) = world.developer_with_codes("ada@example.com").await;
+    let principal = world.principal(&session).await;
+    // A wrong code sends nothing.
+    world
+        .market
+        .reset_totp(&principal, "AAAA-AAAA-AAAA-AAAA")
+        .await
+        .unwrap_err();
+    assert!(world.mailer.notices.lock().unwrap().is_empty());
+    world
+        .market
+        .reset_totp(&principal, &codes[0])
+        .await
+        .unwrap();
+    let notices = world.mailer.notices.lock().unwrap().clone();
+    assert_eq!(notices.len(), 1);
+    let (to, subject, body) = &notices[0];
+    assert_eq!(to, "ada@example.com");
+    assert!(subject.contains("TOTP"), "{subject}");
+    assert!(body.contains("recovery code"), "{body}");
+    assert!(body.contains("signed out"), "{body}");
+}
+
+#[tokio::test]
+async fn a_reset_still_holds_when_the_notice_cant_be_mailed() {
+    let world = World::new();
+    let (session, _, codes) = world.developer_with_codes("ada@example.com").await;
+    let principal = world.principal(&session).await;
+    world.mailer.down.store(true, Ordering::SeqCst);
+    world
+        .market
+        .reset_totp(&principal, &codes[0])
+        .await
+        .unwrap();
+    assert!(!world.principal_again(&principal).await.account.totp_enabled);
+    assert!(world.mailer.notices.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_without_an_email_gets_no_notice() {
+    let world = World::new();
+    world.github.add("c1", 7, "ada", None);
+    let state = world.market.github_sign_in_url(support::IP).await.unwrap();
+    let state = state.split_once("state=").unwrap().1.to_owned();
+    let session = world
+        .market
+        .sign_in_with_github("c1", &state)
+        .await
+        .unwrap();
+    let principal = world.principal(&session).await;
+    let setup = world.market.begin_totp(&principal).await.unwrap();
+    let secret = data_encoding::BASE32_NOPAD
+        .decode(setup.secret.as_bytes())
+        .unwrap();
+    let codes = world
+        .market
+        .confirm_totp(&world.principal(&session).await, &world.code(&secret))
+        .await
+        .unwrap();
+    world
+        .market
+        .reset_totp(&world.principal(&session).await, &codes[0])
+        .await
+        .unwrap();
+    assert!(world.mailer.notices.lock().unwrap().is_empty());
 }

@@ -270,6 +270,7 @@ impl Session {
         if !parts.method.is_safe() {
             market
                 .count_write(&principal)
+                .await
                 .map_err(|error| Failure::from(error).into_response())?;
         }
         Ok(Self(principal))

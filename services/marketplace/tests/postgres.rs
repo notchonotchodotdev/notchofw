@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
+use notcho_marketplace::ports::Limiter;
 use notcho_marketplace::postgres::PgStore;
 use notcho_marketplace::store::{Store, StoreError, Token};
 
@@ -196,6 +197,43 @@ async fn the_postgres_store_passes_the_contract() {
         );
     }
 
+    // The limiter contract, on a database of its own. Its counts are the database's: another
+    // instance, or this one restarted, sees them.
+    sqlx::query("CREATE DATABASE limits")
+        .execute(&admin)
+        .await
+        .unwrap();
+    let limits_url = format!("postgres://postgres@127.0.0.1:{}/limits", server.port);
+    let clock = Arc::new(support::FakeClock::default());
+    let limiter = PgStore::connect(&limits_url)
+        .await
+        .unwrap()
+        .limiter(clock.clone());
+    support::limiter_contract::contract(&limiter, &clock).await;
+    assert!(limiter.hit("shared", 1, 3600).await.unwrap());
+    let other = Arc::new(
+        PgStore::connect(&limits_url)
+            .await
+            .unwrap()
+            .limiter(clock.clone()),
+    );
+    assert!(!other.hit("shared", 1, 3600).await.unwrap());
+    // Hits sent at the same time are each counted.
+    let hits = futures_join_all((0..10).map(|_| {
+        let other = other.clone();
+        async move { other.hit("burst", 5, 3600).await }
+    }))
+    .await;
+    assert_eq!(hits.iter().filter(|hit| *hit.as_ref().unwrap()).count(), 5);
+    // A database failure is the port's error.
+    let limits_db = sqlx::PgPool::connect(&limits_url).await.unwrap();
+    sqlx::query("DROP TABLE rate_limits")
+        .execute(&limits_db)
+        .await
+        .unwrap();
+    assert!(limiter.hit("a", 1, 60).await.is_err());
+    assert!(limiter.prune().await.is_err());
+
     // A second connect finds the schema up to date.
     let store = PgStore::connect(&server.url()).await.unwrap();
     // A database failure that isn't a unique value taken: a token for no account.
@@ -259,4 +297,18 @@ fn every_migration_file_is_embedded() {
         .map(|&(version, description, sql)| (version, description.to_owned(), sql.to_owned()))
         .collect();
     assert_eq!(embedded, files);
+}
+
+/// Runs them all at once, on the test's runtime.
+async fn futures_join_all<F: std::future::Future + Send + 'static>(
+    futures: impl Iterator<Item = F>,
+) -> Vec<F::Output>
+where
+    F::Output: Send,
+{
+    let mut tasks = tokio::task::JoinSet::new();
+    for future in futures {
+        tasks.spawn(future);
+    }
+    tasks.join_all().await
 }

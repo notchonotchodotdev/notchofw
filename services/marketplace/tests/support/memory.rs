@@ -252,7 +252,12 @@ impl Store for MemoryStore {
         ready(Ok(()))
     }
 
-    fn reset_totp<'a>(&'a self, id: &'a str, hash: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+    fn reset_totp<'a>(
+        &'a self,
+        id: &'a str,
+        hash: &'a str,
+        keep: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
         let mut data = self.data.lock().unwrap();
         let before = data.recovery.len();
         data.recovery
@@ -261,6 +266,7 @@ impl Store for MemoryStore {
             return ready(Ok(false));
         }
         data.recovery.retain(|(account, _)| account != id);
+        data.tokens.retain(|t| t.account_id != id || t.id == keep);
         let account = data.accounts.iter_mut().find(|a| a.id == id).unwrap();
         account.totp_secret = None;
         account.totp_enabled = false;
@@ -897,7 +903,12 @@ impl Store for BrokenStore {
     ) -> BoxFuture<'a, StoreResult<()>> {
         broken()
     }
-    fn reset_totp<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+    fn reset_totp<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
         broken()
     }
     fn keys<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<LinkedKey>>> {

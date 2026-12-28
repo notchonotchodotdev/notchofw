@@ -7,7 +7,7 @@ impl Marketplace {
     /// an account exists.
     pub async fn request_sign_in(&self, email: &str, ip: &str) -> Result<()> {
         let email = normalize_email(email).ok_or(Error::InvalidEmail)?;
-        self.limit_link(&email, ip)?;
+        self.limit_link(&email, ip).await?;
         let token = self
             .put_secret(SecretKind::SignInLink, &email, SIGN_IN_LINK_SECONDS)
             .await?;
@@ -29,7 +29,7 @@ impl Marketplace {
 
     /// Where to send the browser to sign in with GitHub, asked for from `ip`.
     pub async fn github_sign_in_url(&self, ip: &str) -> Result<String> {
-        self.limit_start("github", ip)?;
+        self.limit_start("github", ip).await?;
         let state = self
             .put_secret(SecretKind::OAuthState, "", OAUTH_STATE_SECONDS)
             .await?;

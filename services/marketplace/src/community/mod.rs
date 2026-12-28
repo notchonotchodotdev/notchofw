@@ -443,7 +443,7 @@ impl Community {
     /// Reports a listing, one of its versions or one of its reviews; the report's id. Each
     /// account's reports are rate-limited.
     pub async fn report(&self, principal: &Principal, input: &ReportInput) -> Result<String> {
-        self.listings.market().count_report(principal)?;
+        self.listings.market().count_report(principal).await?;
         let id = &input.listing;
         self.find(id).await?;
         if let Some(version) = &input.version {

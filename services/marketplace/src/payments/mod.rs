@@ -398,7 +398,7 @@ impl Payments {
     /// Starts buying listing `id` from address `ip`: an order, and the vendor's checkout for it.
     /// Rate-limited per address and account.
     pub async fn checkout(&self, principal: &Principal, id: &str, ip: &str) -> Result<Checkout> {
-        self.listings.market().count_checkout(principal, ip)?;
+        self.listings.market().count_checkout(principal, ip).await?;
         let price = self.paid(principal, id).await?;
         let account = &principal.account.id;
         let now = self.now();
@@ -628,7 +628,7 @@ impl Payments {
     /// per license, so deactivating doesn't hand out tokens without limit.
     pub async fn deactivate(&self, principal: &Principal, id: &str, device: &str) -> Result<()> {
         self.own(principal, id).await?;
-        self.listings.market().count_deactivation(id)?;
+        self.listings.market().count_deactivation(id).await?;
         if !self.ports.store.deactivate(id, device).await? {
             return Err(accounts::Error::NotFound.into());
         }

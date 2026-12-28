@@ -27,13 +27,20 @@ pub trait Random: Send + Sync {
     fn bytes(&self, len: usize) -> Vec<u8>;
 }
 
-/// Sends the mail sign-in needs.
+/// Sends the marketplace's mail.
 pub trait Mailer: Send + Sync {
     /// Mails `link`, a single-use sign-in link, to `to`.
     fn send_sign_in_link<'a>(
         &'a self,
         to: &'a str,
         link: &'a str,
+    ) -> BoxFuture<'a, Result<(), PortError>>;
+    /// Mails a notice to `to`: `subject` and a plain-text `body`.
+    fn send_notice<'a>(
+        &'a self,
+        to: &'a str,
+        subject: &'a str,
+        body: &'a str,
     ) -> BoxFuture<'a, Result<(), PortError>>;
 }
 
@@ -69,13 +76,19 @@ pub trait Blobs: Send + Sync {
     fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, PortError>>;
 }
 
-/// Counts events for rate limits (ADR 0032 §7).
+/// Counts events for rate limits (ADR 0032 §7), in fixed windows that start on a whole multiple
+/// of their length.
 pub trait Limiter: Send + Sync {
     /// Counts one more event under `key`; false once that makes more than `limit` in the current
     /// window of `window` seconds.
-    fn hit(&self, key: &str, limit: u32, window: i64) -> bool;
+    fn hit<'a>(
+        &'a self,
+        key: &'a str,
+        limit: u32,
+        window: i64,
+    ) -> BoxFuture<'a, Result<bool, PortError>>;
     /// Forgets the counts whose window has ended.
-    fn prune(&self);
+    fn prune(&self) -> BoxFuture<'_, Result<(), PortError>>;
 }
 
 /// What a malware scan found.

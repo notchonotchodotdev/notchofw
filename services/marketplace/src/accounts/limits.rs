@@ -31,8 +31,8 @@ const DEACTIVATION_WINDOW: i64 = 30 * 86_400;
 
 impl Marketplace {
     /// Counts one `key` event; `RateLimited` past `limit` in the window.
-    fn limit(&self, key: &str, limit: u32, window: i64) -> Result<()> {
-        if self.ports.limiter.hit(key, limit, window) {
+    async fn limit(&self, key: &str, limit: u32, window: i64) -> Result<()> {
+        if self.ports.limiter.hit(key, limit, window).await? {
             Ok(())
         } else {
             Err(Error::RateLimited)
@@ -41,65 +41,74 @@ impl Marketplace {
 
     /// Counts a sign-in link for `email` from `ip`: the IP first, so a refused IP doesn't use up
     /// the address's links.
-    pub(super) fn limit_link(&self, email: &str, ip: &str) -> Result<()> {
-        self.limit(&format!("link-ip:{ip}"), LINKS_PER_IP, LINK_WINDOW)?;
+    pub(super) async fn limit_link(&self, email: &str, ip: &str) -> Result<()> {
+        self.limit(&format!("link-ip:{ip}"), LINKS_PER_IP, LINK_WINDOW)
+            .await?;
         self.limit(&format!("link:{email}"), LINKS_PER_ADDRESS, LINK_WINDOW)
+            .await
     }
 
     /// Counts a sign-in started from `ip`: `what` is `device` or `github`.
-    pub(super) fn limit_start(&self, what: &str, ip: &str) -> Result<()> {
+    pub(super) async fn limit_start(&self, what: &str, ip: &str) -> Result<()> {
         self.limit(&format!("{what}-ip:{ip}"), STARTS_PER_IP, START_WINDOW)
+            .await
     }
 
-    pub(super) fn limit_totp(&self, account: &str) -> Result<()> {
+    pub(super) async fn limit_totp(&self, account: &str) -> Result<()> {
         self.limit(&format!("totp:{account}"), TOTP_TRIES, TOTP_WINDOW)
+            .await
     }
 
     /// Counts a write by the request's token.
-    pub fn count_write(&self, principal: &Principal) -> Result<()> {
+    pub async fn count_write(&self, principal: &Principal) -> Result<()> {
         self.limit(
             &format!("write:{}", principal.token.id),
             WRITES,
             WRITE_WINDOW,
         )
+        .await
     }
 
     /// Counts a report by the request's account.
-    pub fn count_report(&self, principal: &Principal) -> Result<()> {
+    pub async fn count_report(&self, principal: &Principal) -> Result<()> {
         self.limit(
             &format!("report:{}", principal.account.id),
             REPORTS,
             REPORT_WINDOW,
         )
+        .await
     }
 
     /// Counts a checkout by the request's account from `ip`: the IP first, as for links.
-    pub fn count_checkout(&self, principal: &Principal, ip: &str) -> Result<()> {
+    pub async fn count_checkout(&self, principal: &Principal, ip: &str) -> Result<()> {
         self.limit(
             &format!("checkout-ip:{ip}"),
             CHECKOUTS_PER_IP,
             CHECKOUT_WINDOW,
-        )?;
+        )
+        .await?;
         self.limit(
             &format!("checkout:{}", principal.account.id),
             CHECKOUTS_PER_ACCOUNT,
             CHECKOUT_WINDOW,
         )
+        .await
     }
 
     /// Counts a device deactivation of license `id`.
-    pub fn count_deactivation(&self, id: &str) -> Result<()> {
+    pub async fn count_deactivation(&self, id: &str) -> Result<()> {
         self.limit(
             &format!("deactivate:{id}"),
             DEACTIVATIONS,
             DEACTIVATION_WINDOW,
         )
+        .await
     }
 
     /// Deletes the sign-in links, states, challenges, device grants and sessions that expired, and
     /// forgets ended rate-limit windows; returns how many rows went. The service runs it hourly.
     pub async fn clean_up(&self) -> Result<u64> {
-        self.ports.limiter.prune();
+        self.ports.limiter.prune().await?;
         Ok(self.ports.store.delete_expired(self.now()).await?)
     }
 }

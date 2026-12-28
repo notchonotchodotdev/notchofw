@@ -5,6 +5,7 @@
 pub mod api;
 pub mod community_contract;
 pub mod contract;
+pub mod limiter_contract;
 pub mod listing_contract;
 pub mod memory;
 pub mod packages;
@@ -21,8 +22,8 @@ use notcho_marketplace::adapters::{KeySigner, MemoryLimiter};
 use notcho_marketplace::community::{Community, CommunityPorts, CommunityStore};
 use notcho_marketplace::listings::{ListingPorts, ListingStore, Listings};
 use notcho_marketplace::ports::{
-    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random, Scanner, Signer,
-    Verdict,
+    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random, Scanner,
+    Signer, Verdict,
 };
 use notcho_marketplace::store::{Account, Store};
 
@@ -59,10 +60,12 @@ impl Random for FakeRandom {
     }
 }
 
-/// Records each mail; fails when `down`.
+/// Records each mail: sign-in links in `sent`, notices (to, subject, body) in `notices`; fails
+/// when `down`.
 #[derive(Default)]
 pub struct FakeMailer {
     pub sent: Mutex<Vec<(String, String)>>,
+    pub notices: Mutex<Vec<(String, String, String)>>,
     pub down: std::sync::atomic::AtomicBool,
 }
 
@@ -93,6 +96,67 @@ impl Mailer for FakeMailer {
             .unwrap()
             .push((to.to_owned(), link.to_owned()));
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn send_notice<'a>(
+        &'a self,
+        to: &'a str,
+        subject: &'a str,
+        body: &'a str,
+    ) -> BoxFuture<'a, Result<(), PortError>> {
+        if self.down.load(Ordering::SeqCst) {
+            return Box::pin(std::future::ready(Err(PortError("mail down".to_owned()))));
+        }
+        self.notices
+            .lock()
+            .unwrap()
+            .push((to.to_owned(), subject.to_owned(), body.to_owned()));
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+/// The in-memory limiter, failing when `down`.
+pub struct FakeLimiter {
+    pub memory: MemoryLimiter,
+    pub down: std::sync::atomic::AtomicBool,
+}
+
+impl FakeLimiter {
+    pub fn len(&self) -> usize {
+        self.memory.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.memory.is_empty()
+    }
+
+    fn check(&self) -> Result<(), PortError> {
+        if self.down.load(Ordering::SeqCst) {
+            Err(PortError("limiter down".to_owned()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Limiter for FakeLimiter {
+    fn hit<'a>(
+        &'a self,
+        key: &'a str,
+        limit: u32,
+        window: i64,
+    ) -> BoxFuture<'a, Result<bool, PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.memory.hit(key, limit, window).await
+        })
+    }
+
+    fn prune(&self) -> BoxFuture<'_, Result<(), PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.memory.prune().await
+        })
     }
 }
 
@@ -317,7 +381,7 @@ pub struct World {
     pub mailer: Arc<FakeMailer>,
     pub github: Arc<FakeGitHub>,
     pub dns: Arc<FakeDns>,
-    pub limiter: Arc<MemoryLimiter>,
+    pub limiter: Arc<FakeLimiter>,
 }
 
 impl World {
@@ -333,7 +397,10 @@ impl World {
         let blobs = Arc::new(MemoryBlobs::default());
         let scanner = Arc::new(FakeScanner::default());
         let signer = Arc::new(FakeSigner::default());
-        let limiter = Arc::new(MemoryLimiter::new(clock.clone()));
+        let limiter = Arc::new(FakeLimiter {
+            memory: MemoryLimiter::new(clock.clone()),
+            down: std::sync::atomic::AtomicBool::default(),
+        });
         let random = Arc::new(FakeRandom::default());
         let ports = Ports {
             store: store.clone(),

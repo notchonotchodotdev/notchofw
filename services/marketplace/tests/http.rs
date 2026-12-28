@@ -792,18 +792,74 @@ async fn a_forwarded_ip_from_an_untrusted_peer_is_ignored() {
 }
 
 #[test]
-fn trusted_proxies_are_comma_separated_ip_addresses() {
+fn trusted_proxies_are_comma_separated_ip_addresses_or_ranges() {
     assert_eq!(TrustedProxies::parse(""), Ok(TrustedProxies::default()));
     assert_eq!(TrustedProxies::parse(" , "), Ok(TrustedProxies::default()));
     let two = TrustedProxies::parse(" 10.0.0.1 , ::1 ").unwrap();
     let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
     let none = axum::http::HeaderMap::new();
     assert_eq!(two.client(ip("::1"), &none), ip("::1"));
-    for bad in ["10.0.0.1,proxy", "10.0.0.0/8", "10.0.0.1:80"] {
+    for bad in [
+        "10.0.0.1,proxy",
+        "10.0.0.1:80",
+        "10.0.0.0/33",
+        "2001:db8::/129",
+        "10.0.0.0/x",
+        "10.0.0.0/-1",
+        "/8",
+        "10.0.0.0/8/8",
+    ] {
         let wrong = bad.split(',').next_back().unwrap();
         assert_eq!(
             TrustedProxies::parse(bad),
-            Err(format!("MARKET_TRUSTED_PROXY: {wrong} isn't an IP address"))
+            Err(format!(
+                "MARKET_TRUSTED_PROXY: {wrong} isn't an IP address or range"
+            ))
+        );
+    }
+}
+
+#[test]
+fn a_trusted_range_trusts_every_address_in_it() {
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    let mut forwarded = axum::http::HeaderMap::new();
+    forwarded.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+    let client = |proxies: &str, peer: &str| {
+        TrustedProxies::parse(proxies)
+            .unwrap()
+            .client(ip(peer), &forwarded)
+    };
+    let behind = ip("203.0.113.9");
+    for (proxies, peer) in [
+        ("10.0.0.0/8", "10.0.0.0"),
+        ("10.0.0.0/8", "10.255.255.255"),
+        ("10.0.0.0/8", "::ffff:10.1.2.3"),
+        ("192.0.2.128/25", "192.0.2.200"),
+        ("2001:db8::/32", "2001:db8:ffff::1"),
+        ("2001:db8::1/128", "2001:db8::1"),
+        ("10.0.0.1/32", "10.0.0.1"),
+        // Host bits past the prefix are ignored.
+        ("10.9.9.9/8", "10.1.2.3"),
+        // A zero-length prefix trusts every address of its family.
+        ("0.0.0.0/0", "198.51.100.7"),
+        ("::/0", "2001:db8::7"),
+    ] {
+        assert_eq!(client(proxies, peer), behind, "{proxies} trusts {peer}");
+    }
+    for (proxies, peer) in [
+        ("10.0.0.0/8", "11.0.0.0"),
+        ("10.0.0.0/8", "9.255.255.255"),
+        ("192.0.2.128/25", "192.0.2.127"),
+        ("2001:db8::/32", "2001:db9::1"),
+        ("10.0.0.1/32", "10.0.0.2"),
+        // A range of one family never holds the other's addresses.
+        ("0.0.0.0/0", "2001:db8::7"),
+        ("::/0", "198.51.100.7"),
+    ] {
+        assert_eq!(
+            client(proxies, peer),
+            ip(peer),
+            "{proxies} doesn't trust {peer}"
         );
     }
 }

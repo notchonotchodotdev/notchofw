@@ -1,5 +1,5 @@
 //! The real adapters behind [`crate::ports`]: the system clock, the OS's randomness, GitHub's OAuth
-//! API, DNS over HTTPS, the blob store's folder, rate limits in memory and what `clamscan` answers
+//! API, DNS over HTTPS, the blob store's folder, rate limits in memory (for tests) and what `clamscan` answers
 //! (the process itself is run by [`crate::clamav`]), the marketplace and license keys from files,
 //! and no payment vendor yet. The HTTP ones take their base URLs, so the tests point them at a local
 //! server.
@@ -229,6 +229,16 @@ impl Mailer for StderrMailer {
         eprintln!("sign-in link for {to}: {link}");
         Box::pin(std::future::ready(Ok(())))
     }
+
+    fn send_notice<'a>(
+        &'a self,
+        to: &'a str,
+        subject: &'a str,
+        body: &'a str,
+    ) -> BoxFuture<'a, Result<(), PortError>> {
+        eprintln!("notice for {to}: {subject}\n{body}");
+        Box::pin(std::future::ready(Ok(())))
+    }
 }
 
 /// The blob store as files under a folder (ADR 0032 §3), until the R2 adapter replaces it.
@@ -279,9 +289,8 @@ impl Blobs for FsBlobs {
     }
 }
 
-/// Rate limits counted in fixed windows, in this process's memory.
-/// shortcut: counts are per process and lost on restart; move them to Postgres when the service
-/// runs on more than one machine.
+/// Rate limits counted in fixed windows, in this process's memory, for tests and tools; the
+/// service counts in Postgres ([`crate::postgres::PgLimiter`]).
 pub struct MemoryLimiter {
     clock: Arc<dyn Clock>,
     /// Each key's count and when its window ends.
@@ -313,7 +322,12 @@ impl MemoryLimiter {
 }
 
 impl Limiter for MemoryLimiter {
-    fn hit(&self, key: &str, limit: u32, window: i64) -> bool {
+    fn hit<'a>(
+        &'a self,
+        key: &'a str,
+        limit: u32,
+        window: i64,
+    ) -> BoxFuture<'a, Result<bool, PortError>> {
         let now = self.clock.now();
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         let (count, ends) = counts.entry(key.to_owned()).or_insert((0, 0));
@@ -322,15 +336,16 @@ impl Limiter for MemoryLimiter {
             *ends = now - now.rem_euclid(window) + window;
         }
         *count = count.saturating_add(1);
-        *count <= limit
+        Box::pin(std::future::ready(Ok(*count <= limit)))
     }
 
-    fn prune(&self) {
+    fn prune(&self) -> BoxFuture<'_, Result<(), PortError>> {
         let now = self.clock.now();
         self.counts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, (_, ends)| *ends > now);
+        Box::pin(std::future::ready(Ok(())))
     }
 }
 

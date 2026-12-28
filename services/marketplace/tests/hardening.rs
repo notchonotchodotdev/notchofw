@@ -322,19 +322,19 @@ async fn a_token_makes_60_writes_a_minute() {
         .principal(&world.session("ada@example.com").await)
         .await;
     for _ in 0..60 {
-        world.market.count_write(&principal).unwrap();
+        world.market.count_write(&principal).await.unwrap();
     }
     assert_eq!(
-        world.market.count_write(&principal),
+        world.market.count_write(&principal).await,
         Err(Error::RateLimited)
     );
     // Another token of the same account has its own count.
     let other = world
         .principal(&world.session("ada@example.com").await)
         .await;
-    world.market.count_write(&other).unwrap();
+    world.market.count_write(&other).await.unwrap();
     world.clock.advance(60);
-    world.market.count_write(&principal).unwrap();
+    world.market.count_write(&principal).await.unwrap();
 }
 
 // Clean-up.
@@ -384,52 +384,22 @@ async fn clean_up_reports_a_database_failure() {
 
 // The limiter.
 
-#[test]
-fn the_memory_limiter_counts_per_key_in_fixed_windows() {
+#[tokio::test]
+async fn the_memory_limiter_passes_the_contract() {
     let clock = Arc::new(FakeClock::default());
-    let limiter = MemoryLimiter::new(clock.clone());
-    // START is a whole hour, so a window starts there.
-    assert!(limiter.hit("a", 2, 60));
-    assert!(limiter.hit("a", 2, 60));
-    assert!(!limiter.hit("a", 2, 60));
-    assert!(limiter.hit("b", 2, 60));
-    // A key's window ends 60 seconds after it started, not 60 after the last hit.
-    clock.advance(59);
-    assert!(!limiter.hit("a", 2, 60));
-    clock.advance(1);
-    assert!(limiter.hit("a", 2, 60));
-    assert!(limiter.hit("a", 2, 60));
-    assert!(!limiter.hit("a", 2, 60));
+    support::limiter_contract::contract(&MemoryLimiter::new(clock.clone()), &clock).await;
 }
 
-#[test]
-fn a_window_starts_on_a_whole_multiple_of_its_length() {
+#[tokio::test]
+async fn the_memory_limiter_forgets_ended_windows() {
     let clock = Arc::new(FakeClock::default());
     let limiter = MemoryLimiter::new(clock.clone());
-    // First hit half-way through a minute: that minute ends 30 seconds later.
-    clock.advance(30);
-    assert!(limiter.hit("a", 1, 60));
-    assert!(!limiter.hit("a", 1, 60));
-    clock.advance(30);
-    assert!(limiter.hit("a", 1, 60));
-}
-
-#[test]
-fn the_memory_limiter_forgets_ended_windows() {
-    let clock = Arc::new(FakeClock::default());
-    let limiter = MemoryLimiter::new(clock.clone());
-    limiter.hit("short", 1, 60);
-    limiter.hit("long", 1, 3600);
+    limiter.hit("short", 1, 60).await.unwrap();
+    limiter.hit("long", 1, 3600).await.unwrap();
     assert_eq!(limiter.len(), 2);
-    clock.advance(59);
-    limiter.prune();
-    assert_eq!(limiter.len(), 2);
-    clock.advance(1);
-    limiter.prune();
+    clock.advance(60);
+    limiter.prune().await.unwrap();
     assert_eq!(limiter.len(), 1);
-    // A forgotten key starts over.
-    assert!(limiter.hit("short", 1, 60));
-    assert!(!limiter.hit("long", 1, 3600));
 }
 
 #[tokio::test]
@@ -445,4 +415,33 @@ async fn clean_up_also_prunes_the_limiter() {
     world.clock.advance(3600);
     world.market.clean_up().await.unwrap();
     assert!(world.limiter.is_empty());
+}
+
+#[tokio::test]
+async fn a_limiter_that_fails_fails_the_request() {
+    let world = World::new();
+    let principal = world
+        .principal(&world.session("ada@example.com").await)
+        .await;
+    world.limiter.down.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        world.market.request_sign_in("bea@example.com", IP).await,
+        Err(Error::Upstream(_))
+    ));
+    assert!(matches!(
+        world.market.count_write(&principal).await,
+        Err(Error::Upstream(_))
+    ));
+    assert!(matches!(
+        world.market.clean_up().await,
+        Err(Error::Upstream(_))
+    ));
+    // The device grant's own error: a server error, not a rate limit.
+    assert_eq!(
+        world
+            .market
+            .start_device("notcho-cli", "publish:*", IP)
+            .await,
+        Err(OAuthError::ServerError)
+    );
 }

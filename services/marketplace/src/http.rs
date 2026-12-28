@@ -143,7 +143,7 @@ impl FromRequestParts<Arc<Marketplace>> for Auth {
             .ok_or(Error::Unauthorized)?;
         let principal = market.authenticate(bearer.trim()).await?;
         if parts.method != Method::GET {
-            market.count_write(&principal)?;
+            market.count_write(&principal).await?;
         }
         Ok(Self(principal))
     }
@@ -152,23 +152,55 @@ impl FromRequestParts<Arc<Marketplace>> for Auth {
 /// The proxies whose `X-Forwarded-For` the service believes (`MARKET_TRUSTED_PROXY`): none
 /// unless set. `main` adds it to every request as an extension.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TrustedProxies(Vec<IpAddr>);
+pub struct TrustedProxies(Vec<(IpAddr, u8)>);
+
+/// An address as a number, and its family's length in bits.
+fn bits(ip: IpAddr) -> (u128, u8) {
+    match ip {
+        IpAddr::V4(v4) => (u128::from(u32::from(v4)), 32),
+        IpAddr::V6(v6) => (u128::from(v6), 128),
+    }
+}
+
+/// `10.0.0.1` (one address; an IPv4-mapped IPv6 one reads as IPv4) or `10.0.0.0/8` (a range).
+fn proxy(entry: &str) -> Option<(IpAddr, u8)> {
+    let Some((address, prefix)) = entry.split_once('/') else {
+        let ip = entry.parse::<IpAddr>().ok()?.to_canonical();
+        return Some((ip, bits(ip).1));
+    };
+    let ip = address.parse::<IpAddr>().ok()?;
+    let prefix = prefix.parse::<u8>().ok().filter(|&p| p <= bits(ip).1)?;
+    Some((ip, prefix))
+}
 
 impl TrustedProxies {
-    /// Comma-separated IP addresses (not ranges); empty is none. The error names what isn't one.
+    /// Comma-separated IP addresses and CIDR ranges; empty is none. The error names what isn't
+    /// one.
     pub fn parse(value: &str) -> Result<Self, String> {
         value
             .split(',')
             .map(str::trim)
             .filter(|entry| !entry.is_empty())
             .map(|entry| {
-                entry
-                    .parse::<IpAddr>()
-                    .map(|ip| ip.to_canonical())
-                    .map_err(|_| format!("MARKET_TRUSTED_PROXY: {entry} isn't an IP address"))
+                proxy(entry).ok_or_else(|| {
+                    format!("MARKET_TRUSTED_PROXY: {entry} isn't an IP address or range")
+                })
             })
             .collect::<Result<_, _>>()
             .map(Self)
+    }
+
+    /// Whether `ip` (canonical) is in one of the ranges: same family, same leading bits.
+    fn trusts(&self, ip: IpAddr) -> bool {
+        let (address, family) = bits(ip);
+        self.0.iter().any(|&(network, prefix)| {
+            let (network, length) = bits(network);
+            length == family
+                && (network ^ address)
+                    .checked_shr(u32::from(length - prefix))
+                    .unwrap_or(0)
+                    == 0
+        })
     }
 
     /// The client's IP: the `peer` that connected, unless it is a trusted proxy; then, walking
@@ -188,7 +220,7 @@ impl TrustedProxies {
             })
             .collect();
         for hop in hops.iter().rev() {
-            if !self.0.contains(&client) {
+            if !self.trusts(client) {
                 break;
             }
             let Ok(ip) = hop.parse::<IpAddr>() else {

@@ -20,7 +20,10 @@ use crate::store::{
 };
 
 mod community;
+mod limits;
 mod payments;
+
+pub use limits::PgLimiter;
 
 /// The files in `migrations/`, by version and description. They are embedded here rather than by
 /// sqlx's `migrate!`, whose `macros` feature brings in the MySQL and SQLite drivers.
@@ -66,6 +69,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         11,
         "refunds",
         include_str!("../migrations/0011_refunds.sql"),
+    ),
+    (
+        12,
+        "rate limits",
+        include_str!("../migrations/0012_rate_limits.sql"),
     ),
     (13, "ledger", include_str!("../migrations/0013_ledger.sql")),
 ];
@@ -408,7 +416,12 @@ impl Store for PgStore {
         })
     }
 
-    fn reset_totp<'a>(&'a self, id: &'a str, hash: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+    fn reset_totp<'a>(
+        &'a self,
+        id: &'a str,
+        hash: &'a str,
+        keep: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
         // A second request with the code waits for the first's delete, then finds it gone.
         Box::pin(
             self.changed(
@@ -416,12 +429,15 @@ impl Store for PgStore {
                     "WITH used AS (DELETE FROM recovery_codes WHERE account_id = $1 AND hash = $2 \
                      RETURNING account_id), \
                  rest AS (DELETE FROM recovery_codes WHERE account_id IN (SELECT account_id FROM used) \
-                     AND hash <> $2) \
+                     AND hash <> $2), \
+                 ended AS (DELETE FROM tokens WHERE account_id IN (SELECT account_id FROM used) \
+                     AND id <> $3) \
                  UPDATE accounts SET totp_secret = NULL, totp_enabled = FALSE, totp_last_step = 0 \
                  WHERE id IN (SELECT account_id FROM used)",
                 )
                 .bind(id)
-                .bind(hash),
+                .bind(hash)
+                .bind(keep),
             ),
         )
     }

@@ -70,34 +70,45 @@ impl Marketplace {
     }
 
     /// Turns TOTP off with a recovery code, using it up, for when the authenticator is lost; TOTP
-    /// can then be set up again. A wrong code counts against the account's TOTP tries.
+    /// can then be set up again. A wrong code counts against the account's TOTP tries. The
+    /// account's other sessions and API tokens end, and its email gets a notice.
     pub async fn reset_totp(&self, principal: &Principal, recovery_code: &str) -> Result<()> {
         let account = self.current(principal).await?;
         if !account.totp_enabled {
             return Err(Error::SecondFactorRequired);
         }
-        self.limit_totp(&account.id)?;
+        self.limit_totp(&account.id).await?;
         let typed: String = recovery_code
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .map(|c| c.to_ascii_uppercase())
             .collect();
-        if self
+        if !self
             .ports
             .store
-            .reset_totp(&account.id, &hash(&typed))
+            .reset_totp(&account.id, &hash(&typed), &principal.token.id)
             .await?
         {
-            Ok(())
-        } else {
-            Err(Error::InvalidCode)
+            return Err(Error::InvalidCode);
         }
+        if let Some(email) = &account.email {
+            // The reset holds either way: failing it now would only hide that it happened.
+            if let Err(PortError(why)) = self
+                .ports
+                .mailer
+                .send_notice(email, RESET_SUBJECT, RESET_NOTICE)
+                .await
+            {
+                eprintln!("TOTP reset notice to account {} failed: {why}", account.id);
+            }
+        }
+        Ok(())
     }
 
     /// Checks a TOTP code (counted against the account's tries) and records its step, so it works
     /// once even for two requests at the same time; `enable` turns TOTP on with it.
     async fn use_code(&self, account: &Account, code: &str, enable: bool) -> Result<()> {
-        self.limit_totp(&account.id)?;
+        self.limit_totp(&account.id).await?;
         let secret = account.totp_secret.as_deref().unwrap_or_default();
         let step = totp::check(secret, code, self.now(), account.totp_last_step)
             .ok_or(Error::InvalidCode)?;
