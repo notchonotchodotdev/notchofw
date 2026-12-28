@@ -8,8 +8,8 @@ use sqlx::postgres::PgRow;
 
 use super::{PgStore, parsed, store_error};
 use crate::payments::{
-    Cutover, Device, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str,
-    parse_kind,
+    Cutover, Device, Entitlement, Entry, LedgerEntry, Model, Order, PaymentStore, Period, Price,
+    Pricing, kind_str, parse_kind,
 };
 use crate::ports::BoxFuture;
 use crate::store::StoreResult;
@@ -64,6 +64,18 @@ fn license(row: &PgRow) -> Result<Entitlement, sqlx::Error> {
         revoke_reason: row.try_get("revoke_reason")?,
         revoke_signature: row.try_get("revoke_signature")?,
         created_at: row.try_get("created_at")?,
+    })
+}
+
+fn entry(row: &PgRow) -> Result<LedgerEntry, sqlx::Error> {
+    Ok(LedgerEntry {
+        id: row.try_get("id")?,
+        listing_id: row.try_get("listing_id")?,
+        order_id: row.try_get("order_id")?,
+        kind: parsed(row, "kind", Entry::parse)?,
+        net: row.try_get("net")?,
+        fee: row.try_get("fee")?,
+        at: row.try_get("at")?,
     })
 }
 
@@ -358,6 +370,49 @@ impl PaymentStore for PgStore {
             .bind(device)
             .bind(nonce)
             .bind(at),
+        ))
+    }
+
+    fn record<'a>(&'a self, e: &'a LedgerEntry) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "INSERT INTO ledger (id, listing_id, order_id, kind, net, fee, at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
+                )
+                .bind(&e.id)
+                .bind(&e.listing_id)
+                .bind(&e.order_id)
+                .bind(e.kind.as_str())
+                .bind(e.net)
+                .bind(e.fee)
+                .bind(e.at),
+            ),
+        )
+    }
+
+    fn ledger<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<LedgerEntry>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT * FROM ledger WHERE listing_id = $1 ORDER BY at, id COLLATE \"C\"",
+                )
+                .bind(listing),
+                entry,
+            ),
+        )
+    }
+
+    fn licenses_for<'a>(
+        &'a self,
+        listing: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        Box::pin(self.rows(
+            sqlx::query(
+                "SELECT * FROM licenses WHERE listing_id = $1 ORDER BY created_at, id COLLATE \"C\"",
+            )
+            .bind(listing),
+            license,
         ))
     }
 

@@ -337,7 +337,7 @@ async fn the_key_signer_reads_a_seed_file_and_signs_through_the_core() {
 }
 
 #[tokio::test]
-async fn without_a_payment_vendor_checkout_and_the_webhook_refuse() {
+async fn without_a_payment_vendor_checkout_the_webhook_and_payouts_refuse() {
     use notcho_marketplace::adapters::NoVendor;
     use notcho_marketplace::payments::{Order, PaymentVendor, Price};
 
@@ -351,5 +351,6 @@ async fn without_a_payment_vendor_checkout_and_the_webhook_refuse() {
     let why = PortError("no payment vendor configured".to_owned());
     assert_eq!(NoVendor.checkout(&order).await, Err(why.clone()));
     let headers = axum::http::HeaderMap::new();
-    assert_eq!(NoVendor.event(&headers, b"{}"), Err(why));
+    assert_eq!(NoVendor.event(&headers, b"{}"), Err(why.clone()));
+    assert_eq!(NoVendor.payouts().await, Err(why));
 }

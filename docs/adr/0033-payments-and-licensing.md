@@ -242,3 +242,10 @@ Every host composes its core in the FFI's root, so macOS, Windows and Linux shar
 - **The list drops an entry** once its license's tokens would have expired anyway (a trial's end; a subscription's period end plus `GRACE`); a purchase's entry stays for good.
 - **Activations stay** with a revoked license, so its devices' refreshes answer `revoked` rather than `not_activated`, and restoring purchases lists it with `revoked: { at, reason }`.
 - **Out of order:** a refund or chargeback for an order without a license yet is 404 and not recorded; the vendor retries it after the payment event.
+
+## Ledger, sales and payouts (NOT-489)
+
+- **The ledger** books the vendor's own amounts: each webhook carries `net`, the cents after tax and the vendor's fee, so the marketplace never computes tax. The fee (Decisions 3) is 15% of it, rounded half away from zero, refunds negative with their fee given back. One row per order payment (`paid:<order>`) and per other event (`<kind>:<event id>`), so retries and a second payment event book once and partial refunds add up. Append-only in Postgres.
+- **Statements** follow Decisions 9 per calendar month (UTC): due 30 days after the month ends, or once the vendor's payout covering it arrives if later (the `PaymentVendor` port gives the schedule); below $50, or negative after refunds, the balance carries over, which nets refunds after a payout against the next one.
+- **The dashboard** is a website page, `/account/sales`, with counts and amounts only (§6); revenue by country, churn, trial conversion and the CSV export wait for the vendor, which knows the country.
+- **Not built here:** recording payouts made and the developers' tax details, which need the payout service (Decisions 9, open); holding payouts for open reports or unusual patterns (§7).

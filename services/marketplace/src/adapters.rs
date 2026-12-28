@@ -17,7 +17,7 @@ use notcho_core::catalog::{self, Block, CatalogFile};
 use notcho_core::license::{self, License, LicenseFile, LicenseRevocation};
 use notcho_core::signature::{self, Countersignature, DeveloperKey, SignatureFile};
 
-use crate::payments::{Order, PaymentVendor, VendorEvent};
+use crate::payments::{Order, PaymentVendor, VendorEvent, VendorPayout};
 use crate::ports::{
     Blobs, BoxFuture, CatalogListing, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError,
     Random, Signer, Verdict,
@@ -436,7 +436,7 @@ impl Signer for KeySigner {
 }
 
 /// No merchant of record yet: the owner picks one (ADR 0033, Decisions 1; NOT-486), and its
-/// adapter replaces this. Until then checkout and the webhook refuse.
+/// adapter replaces this. Until then checkout, the webhook and the payout schedule refuse.
 pub struct NoVendor;
 
 const NO_VENDOR: &str = "no payment vendor configured";
@@ -448,5 +448,9 @@ impl PaymentVendor for NoVendor {
 
     fn event(&self, _: &axum::http::HeaderMap, _: &[u8]) -> Result<VendorEvent, PortError> {
         Err(PortError(NO_VENDOR.to_owned()))
+    }
+
+    fn payouts(&self) -> BoxFuture<'_, Result<Vec<VendorPayout>, PortError>> {
+        Box::pin(std::future::ready(Err(PortError(NO_VENDOR.to_owned()))))
     }
 }

@@ -215,7 +215,7 @@ pub(super) async fn dashboard(
     let mut main = format!(
         "<h1>Your account</h1>\n<p>Signed in as {}.</p>\n\
          <form method=\"post\" action=\"/sign-out\"><button type=\"submit\">Sign out</button></form>\n\
-         <h2>Your listings</h2>\n",
+         <h2>Your listings</h2>\n<p><a href=\"/account/sales\">Sales and payouts</a></p>\n",
         esc(&who)
     );
     if own.is_empty() {

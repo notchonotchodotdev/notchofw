@@ -8,8 +8,8 @@ use std::task::Poll;
 use notcho_core::license::{Kind, LicenseRevocation};
 use notcho_marketplace::listings::Kind as ListingKind;
 use notcho_marketplace::payments::{
-    Cutover, Device, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str,
-    parse_kind,
+    Cutover, Device, Entitlement, Entry, LedgerEntry, Model, Order, PaymentStore, Period, Price,
+    Pricing, kind_str, parse_kind,
 };
 use notcho_marketplace::store::Account;
 
@@ -62,6 +62,7 @@ pub async fn contract(store: &dyn PaymentStore) {
     activations(store).await;
     racing_activations(store).await;
     events_and_nonces(store).await;
+    ledger(store).await;
 }
 
 async fn prices(store: &dyn PaymentStore) {
@@ -347,4 +348,50 @@ async fn events_and_nonces(store: &dyn PaymentStore) {
     assert_eq!(store.delete_nonces(10).await.unwrap(), 0);
     assert!(store.use_nonce("d1", "n1", 30).await.unwrap());
     assert!(!store.use_nonce("d2", "n1", 30).await.unwrap());
+}
+
+async fn ledger(store: &dyn PaymentStore) {
+    let entry = |id: &str, listing: &str, kind: Entry, net: i64, at: i64| LedgerEntry {
+        id: id.to_owned(),
+        listing_id: listing.to_owned(),
+        order_id: "o1".to_owned(),
+        kind,
+        net,
+        fee: net * 15 / 100,
+        at,
+    };
+    assert!(store.ledger("x.one").await.unwrap().is_empty());
+    let sale = entry("paid:o1", "x.one", Entry::Sale, 1000, 50);
+    assert!(store.record(&sale).await.unwrap());
+    // Once per id.
+    let again = entry("paid:o1", "x.one", Entry::Sale, 9999, 60);
+    assert!(!store.record(&again).await.unwrap());
+    let refund = entry("refunded:e2", "x.one", Entry::Refund, -400, 40);
+    assert!(store.record(&refund).await.unwrap());
+    let back = entry("chargeback:e3", "x.one", Entry::Chargeback, -600, 50);
+    assert!(store.record(&back).await.unwrap());
+    let other = entry("renewed:e4", "x.two", Entry::Sale, 700, 10);
+    assert!(store.record(&other).await.unwrap());
+    // A listing's, by time, then by id.
+    assert_eq!(store.ledger("x.one").await.unwrap(), [refund, back, sale]);
+    assert_eq!(store.ledger("x.two").await.unwrap(), [other]);
+    for kind in [Entry::Sale, Entry::Refund, Entry::Chargeback] {
+        assert_eq!(Entry::parse(kind.as_str()), Some(kind));
+    }
+    assert_eq!(Entry::parse("gift"), None);
+
+    // A listing's licenses, oldest first, then by id.
+    let ids = |held: Vec<Entitlement>| held.into_iter().map(|l| l.id).collect::<Vec<_>>();
+    let mut later = license("l8", "p3", None, Kind::Purchase);
+    later.listing_id = "x.two".to_owned();
+    later.created_at = 1;
+    assert!(store.insert_license(&later).await.unwrap());
+    assert_eq!(ids(store.licenses_for("x.two").await.unwrap()), ["l8"]);
+    assert_eq!(
+        ids(store.licenses_for("x.one").await.unwrap()),
+        [
+            "l1", "l3", "l5", "race0", "race1", "race2", "race3", "race4", "l0"
+        ]
+    );
+    assert!(store.licenses_for("x.none").await.unwrap().is_empty());
 }

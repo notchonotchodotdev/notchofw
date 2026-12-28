@@ -118,7 +118,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         &std::env::var("MARKET_TRUSTED_PROXY").unwrap_or_default(),
     )?;
     let app = notcho_marketplace::http::api(community)
-        .merge(notcho_marketplace::http::payments::router(payments))
+        .merge(notcho_marketplace::http::payments::router(payments.clone()))
+        .merge(notcho_marketplace::web::payments_router(payments))
         .layer(axum::Extension(proxies));
     let listener = tokio::net::TcpListener::bind(&address).await?;
     eprintln!("notcho-marketplace listening on {address}");

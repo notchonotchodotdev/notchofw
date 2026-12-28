@@ -7,7 +7,8 @@
 //! device refreshes its tokens with a request its key signed, no account needed. A refund or a
 //! chargeback revokes the order's license at once, signed by the license key for the revocation
 //! list, and a chargeback holds the account's checkouts until its dispute closes (ADR 0033 §5;
-//! NOT-490).
+//! NOT-490). Each of them is booked in the ledger, which developers' sales and payouts read
+//! ([`payouts`]; NOT-489).
 
 use std::sync::Arc;
 
@@ -24,14 +25,18 @@ use crate::listings::{self, Listings, State};
 use crate::ports::{Clock, PortError, Random, Signer};
 use crate::store::StoreError;
 
+pub mod payouts;
 pub mod store;
 pub mod vendor;
 
-pub use store::{
-    Cutover, Device, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str,
-    parse_kind,
+pub use payouts::{
+    ListingSales, Payout, Sales, Statement, date, fee, month_start, next_month, statements,
 };
-pub use vendor::{PaymentVendor, VendorEvent};
+pub use store::{
+    Cutover, Device, Entitlement, Entry, LedgerEntry, Model, Order, PaymentStore, Period, Price,
+    Pricing, kind_str, parse_kind,
+};
+pub use vendor::{PaymentVendor, VendorEvent, VendorPayout};
 
 /// Devices a license is activated on at most (ADR 0033, Decisions 6).
 pub const MAX_DEVICES: i64 = 5;
@@ -435,7 +440,10 @@ impl Payments {
         }
         match &event {
             VendorEvent::Paid {
-                order, period_end, ..
+                order,
+                period_end,
+                net,
+                ..
             } => {
                 let order = store.order(order).await?.ok_or(Error::UnknownOrder)?;
                 let kind = match order.price.model {
@@ -450,9 +458,9 @@ impl Payments {
                 }
                 let license = Entitlement {
                     id: self.id("lic_"),
-                    account_id: order.account_id,
-                    listing_id: order.listing_id,
-                    order_id: Some(order.id),
+                    account_id: order.account_id.clone(),
+                    listing_id: order.listing_id.clone(),
+                    order_id: Some(order.id.clone()),
                     kind,
                     versions: order.price.versions,
                     period_end: period_end.filter(|_| kind == Kind::Subscription),
@@ -461,22 +469,37 @@ impl Payments {
                     revoke_signature: None,
                     created_at: self.now(),
                 };
-                // A second payment event for the order (another event id) keeps its license.
+                // A second payment event for the order (another event id) keeps its license, and
+                // the order's payment is booked once.
                 store.insert_license(&license).await?;
+                let id = format!("paid:{}", order.id);
+                (self.book(id, &order.listing_id, &order.id, Entry::Sale, *net)).await?;
             }
             VendorEvent::Renewed {
-                order, period_end, ..
+                id,
+                order,
+                period_end,
+                net,
             } => {
-                if !store.renew(order, *period_end).await? {
+                let order = store.order(order).await?.ok_or(Error::UnknownOrder)?;
+                if !store.renew(&order.id, *period_end).await? {
                     return Err(Error::UnknownOrder);
                 }
+                let id = format!("renewed:{id}");
+                (self.book(id, &order.listing_id, &order.id, Entry::Sale, *net)).await?;
             }
-            VendorEvent::Refunded { order, .. } | VendorEvent::Chargeback { order, .. } => {
+            VendorEvent::Refunded { id, order, net }
+            | VendorEvent::Chargeback { id, order, net } => {
                 let license = self.license_of(order).await?;
                 self.revoke(&license.id, event.kind()).await?;
-                if matches!(event, VendorEvent::Chargeback { .. }) {
+                let kind = if matches!(event, VendorEvent::Chargeback { .. }) {
                     store.dispute(order, true).await?;
-                }
+                    Entry::Chargeback
+                } else {
+                    Entry::Refund
+                };
+                let id = format!("{}:{id}", event.kind());
+                (self.book(id, &license.listing_id, order, kind, -net)).await?;
             }
             VendorEvent::DisputeClosed { order, .. } => {
                 if !store.dispute(order, false).await? {

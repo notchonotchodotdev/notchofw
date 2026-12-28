@@ -1,5 +1,5 @@
 //! The `PaymentStore` port: listing prices, orders, licenses (the entitlements), their device
-//! activations, the vendor's events and refresh nonces, beside the listing data. The Postgres store
+//! activations, the vendor's events, refresh nonces and the ledger, beside the listing data. The Postgres store
 //! and the tests' in-memory fake pass the same contract (`tests/support/payment_contract.rs`).
 
 use notcho_core::license::{Kind, LicenseRevocation};
@@ -151,6 +151,51 @@ pub struct Device {
     pub refreshed_at: Option<i64>,
 }
 
+/// What a ledger entry books.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Entry {
+    /// A payment or a renewal.
+    Sale,
+    Refund,
+    Chargeback,
+}
+
+impl Entry {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sale => "sale",
+            Self::Refund => "refund",
+            Self::Chargeback => "chargeback",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Sale, Self::Refund, Self::Chargeback]
+            .into_iter()
+            .find(|e| e.as_str() == text)
+    }
+}
+
+/// A row of the append-only ledger (ADR 0033 §6): money the vendor reported for an order of a
+/// listing, net of tax and the vendor's fee, and the marketplace's fee of it. A refund's and a
+/// chargeback's are negative; the developer earns `net - fee`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerEntry {
+    /// `<event kind>:<vendor event id>`, or `paid:<order>` for an order's payment, so each is
+    /// booked once.
+    pub id: String,
+    pub listing_id: String,
+    pub order_id: String,
+    pub kind: Entry,
+    /// US cents.
+    pub net: i64,
+    pub fee: i64,
+    pub at: i64,
+}
+
 #[must_use]
 pub fn kind_str(kind: Kind) -> &'static str {
     match kind {
@@ -249,4 +294,12 @@ pub trait PaymentStore: CommunityStore {
     ) -> BoxFuture<'a, StoreResult<bool>>;
     /// Deletes the nonces recorded at or before `before`; how many.
     fn delete_nonces(&self, before: i64) -> BoxFuture<'_, StoreResult<u64>>;
+
+    /// Books `entry` unless an entry with its id is booked; whether it did.
+    fn record<'a>(&'a self, entry: &'a LedgerEntry) -> BoxFuture<'a, StoreResult<bool>>;
+    /// The ledger of `listing`, by time, then by id.
+    fn ledger<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<LedgerEntry>>>;
+    /// The licenses of `listing`, revoked too, oldest first (then by id).
+    fn licenses_for<'a>(&'a self, listing: &'a str)
+    -> BoxFuture<'a, StoreResult<Vec<Entitlement>>>;
 }

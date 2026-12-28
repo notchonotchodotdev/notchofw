@@ -182,6 +182,19 @@ async fn the_postgres_store_passes_the_contract() {
         .unwrap();
     let payments_url = format!("postgres://postgres@127.0.0.1:{}/payments", server.port);
     support::payment_contract::contract(&PgStore::connect(&payments_url).await.unwrap()).await;
+    // The ledger is append-only too.
+    let payments_db = sqlx::PgPool::connect(&payments_url).await.unwrap();
+    for change in [
+        "UPDATE ledger SET net = 0",
+        "DELETE FROM ledger",
+        "TRUNCATE ledger",
+    ] {
+        let error = sqlx::query(change).execute(&payments_db).await.unwrap_err();
+        assert!(
+            error.to_string().contains("append-only"),
+            "{change}: {error}"
+        );
+    }
 
     // A second connect finds the schema up to date.
     let store = PgStore::connect(&server.url()).await.unwrap();

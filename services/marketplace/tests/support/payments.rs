@@ -11,8 +11,8 @@ use notcho_marketplace::accounts::Principal;
 use notcho_marketplace::community::CommunityStore;
 use notcho_marketplace::listings::{Kind, ListingInput, State};
 use notcho_marketplace::payments::{
-    Device, Entitlement, Model, Order, PaymentPorts, PaymentStore, PaymentVendor, Payments, Price,
-    Pricing, VendorEvent,
+    Device, Entitlement, LedgerEntry, Model, Order, PaymentPorts, PaymentStore, PaymentVendor,
+    Payments, Price, Pricing, VendorEvent, VendorPayout,
 };
 use notcho_marketplace::ports::{BoxFuture, PortError};
 use notcho_marketplace::store::{StoreError, StoreResult};
@@ -33,6 +33,7 @@ pub struct PaymentData {
     events: Vec<String>,
     /// Orders with an open dispute.
     disputed: Vec<String>,
+    ledger: Vec<LedgerEntry>,
     nonces: Vec<(String, String, i64)>,
 }
 
@@ -274,6 +275,41 @@ impl PaymentStore for MemoryStore {
         ready(Ok(()))
     }
 
+    fn record<'a>(&'a self, entry: &'a LedgerEntry) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let fresh = !data.ledger.iter().any(|e| e.id == entry.id);
+        if fresh {
+            data.ledger.push(entry.clone());
+        }
+        ready(Ok(fresh))
+    }
+
+    fn ledger<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<LedgerEntry>>> {
+        if self.fail_ledger.load(Ordering::SeqCst) {
+            return down();
+        }
+        let data = self.pay();
+        let mut entries: Vec<LedgerEntry> = (data.ledger.iter())
+            .filter(|e| e.listing_id == listing)
+            .cloned()
+            .collect();
+        entries.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+        ready(Ok(entries))
+    }
+
+    fn licenses_for<'a>(
+        &'a self,
+        listing: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        let data = self.pay();
+        let mut held: Vec<Entitlement> = (data.licenses.iter())
+            .filter(|l| l.listing_id == listing)
+            .cloned()
+            .collect();
+        held.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        ready(Ok(held))
+    }
+
     fn use_nonce<'a>(
         &'a self,
         device: &'a str,
@@ -377,6 +413,15 @@ impl PaymentStore for BrokenStore {
     fn use_nonce<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
         down()
     }
+    fn record<'a>(&'a self, _: &'a LedgerEntry) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn ledger<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<LedgerEntry>>> {
+        down()
+    }
+    fn licenses_for<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        down()
+    }
     fn delete_nonces(&self, _: i64) -> BoxFuture<'_, StoreResult<u64>> {
         down()
     }
@@ -385,11 +430,12 @@ impl PaymentStore for BrokenStore {
 /// The shared secret the fake vendor's webhooks carry in `x-fake-signature`.
 pub const SECRET: &str = "whsec_test";
 
-/// Checkouts at `https://pay.test/checkout/<order>`, recorded; fails when `down`. Its webhooks
-/// are JSON `{ type, id, order, period_end }`.
+/// Checkouts at `https://pay.test/checkout/<order>`, recorded, and the payout schedule `payouts`;
+/// both fail when `down`. Its webhooks are JSON `{ type, id, order, period_end, net }`.
 #[derive(Default)]
 pub struct FakeVendor {
     pub checkouts: Mutex<Vec<Order>>,
+    pub payouts: Mutex<Vec<VendorPayout>>,
     pub down: AtomicBool,
 }
 
@@ -400,6 +446,8 @@ struct Raw {
     #[serde(default)]
     order: String,
     period_end: Option<i64>,
+    #[serde(default)]
+    net: i64,
 }
 
 impl PaymentVendor for FakeVendor {
@@ -409,6 +457,13 @@ impl PaymentVendor for FakeVendor {
         }
         self.checkouts.lock().unwrap().push(order.clone());
         ready(Ok(format!("https://pay.test/checkout/{}", order.id)))
+    }
+
+    fn payouts(&self) -> BoxFuture<'_, Result<Vec<VendorPayout>, PortError>> {
+        if self.down.load(Ordering::SeqCst) {
+            return ready(Err(PortError("vendor down".to_owned())));
+        }
+        ready(Ok(self.payouts.lock().unwrap().clone()))
     }
 
     fn event(&self, headers: &HeaderMap, body: &[u8]) -> Result<VendorEvent, PortError> {
@@ -424,19 +479,23 @@ impl PaymentVendor for FakeVendor {
                 id: raw.id,
                 order: raw.order,
                 period_end,
+                net: raw.net,
             },
             ("renewed", Some(period_end)) => VendorEvent::Renewed {
                 id: raw.id,
                 order: raw.order,
                 period_end,
+                net: raw.net,
             },
             ("refunded", _) => VendorEvent::Refunded {
                 id: raw.id,
                 order: raw.order,
+                net: raw.net,
             },
             ("chargeback", _) => VendorEvent::Chargeback {
                 id: raw.id,
                 order: raw.order,
+                net: raw.net,
             },
             ("dispute_closed", _) => VendorEvent::DisputeClosed {
                 id: raw.id,
@@ -459,7 +518,12 @@ pub fn signed(secret: &str) -> HeaderMap {
 
 /// A webhook's body.
 pub fn event(kind: &str, id: &str, order: &str, period_end: Option<i64>) -> Vec<u8> {
-    json!({ "type": kind, "id": id, "order": order, "period_end": period_end })
+    event_net(kind, id, order, period_end, 0)
+}
+
+/// A webhook's body, with the `net` cents the vendor pays out or takes back.
+pub fn event_net(kind: &str, id: &str, order: &str, period_end: Option<i64>, net: i64) -> Vec<u8> {
+    json!({ "type": kind, "id": id, "order": order, "period_end": period_end, "net": net })
         .to_string()
         .into_bytes()
 }

@@ -1,5 +1,6 @@
 //! The `PaymentVendor` port: the merchant of record (ADR 0033 §1, Decisions 1). It opens a
-//! checkout for our order and turns its signed webhooks into [`VendorEvent`]s. No real adapter
+//! checkout for our order, turns its signed webhooks into [`VendorEvent`]s and gives its payout
+//! schedule ([`VendorPayout`]). No real adapter
 //! exists yet: the owner hasn't picked the vendor, so the service runs
 //! [`crate::adapters::NoVendor`], which refuses both, and the tests run a fake.
 
@@ -12,24 +13,27 @@ use crate::ports::{BoxFuture, PortError};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VendorEvent {
     /// `order` was paid: a one-time purchase, or a subscription's first period, which ends at
-    /// `period_end`.
+    /// `period_end`. `net` is the US cents the vendor pays for it, after tax and its fee.
     Paid {
         id: String,
         order: String,
         period_end: Option<i64>,
+        net: i64,
     },
-    /// `order`'s subscription was paid for another period, which ends at `period_end`.
+    /// `order`'s subscription was paid for another period, which ends at `period_end`, `net`
+    /// cents.
     Renewed {
         id: String,
         order: String,
         period_end: i64,
+        net: i64,
     },
-    /// `order` was refunded, in full or in part: either revokes its license at once (ADR 0033,
-    /// Decisions 8).
-    Refunded { id: String, order: String },
-    /// `order`'s payment was charged back: its license is revoked, and its account can't buy
-    /// until the dispute closes (ADR 0033 §5).
-    Chargeback { id: String, order: String },
+    /// `order` was refunded, in full or in part, the vendor taking back `net` cents: either
+    /// revokes its license at once (ADR 0033, Decisions 8).
+    Refunded { id: String, order: String, net: i64 },
+    /// `order`'s payment was charged back, `net` cents: its license is revoked, and its account
+    /// can't buy until the dispute closes (ADR 0033 §5).
+    Chargeback { id: String, order: String, net: i64 },
     /// The dispute of `order`'s chargeback closed, whichever way.
     DisputeClosed { id: String, order: String },
     /// Anything else, by its vendor's name, recorded and ignored (a cancelled subscription lapses
@@ -63,6 +67,14 @@ impl VendorEvent {
     }
 }
 
+/// One of the vendor's payouts to the marketplace: on `on`, for the sales up to `through` (both
+/// seconds since 1970, UTC).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VendorPayout {
+    pub through: i64,
+    pub on: i64,
+}
+
 /// The merchant of record.
 pub trait PaymentVendor: Send + Sync {
     /// Opens a checkout for `order` (our reference, the price, the model and period, the buyer's
@@ -70,4 +82,6 @@ pub trait PaymentVendor: Send + Sync {
     fn checkout<'a>(&'a self, order: &'a Order) -> BoxFuture<'a, Result<String, PortError>>;
     /// The webhook request's event, once its signature verifies; an error otherwise.
     fn event(&self, headers: &HeaderMap, body: &[u8]) -> Result<VendorEvent, PortError>;
+    /// Its payouts to the marketplace, scheduled and made.
+    fn payouts(&self) -> BoxFuture<'_, Result<Vec<VendorPayout>, PortError>>;
 }

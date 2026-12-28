@@ -3,7 +3,8 @@
 //! does. A browser's session is an `HttpOnly`, `Secure`, `SameSite=Lax` cookie, and a form is
 //! taken only from the site's own origin (CSRF). No JavaScript; one stylesheet, `web/style.css`,
 //! re-themed through its CSS variables. [`public`] has the catalog and listing pages, [`account`]
-//! sign-in, the device grant's page and the developer's dashboard.
+//! sign-in, the device grant's page and the developer's dashboard, [`sales`] the developer's sales
+//! and payouts ([`payments_router`], merged beside the payment API).
 
 use std::sync::Arc;
 
@@ -17,12 +18,14 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use serde::de::DeserializeOwned;
 
-use crate::accounts::{self, Principal};
+use crate::accounts::{self, Marketplace, Principal};
 use crate::community::{self, Community};
 use crate::listings;
+use crate::payments::{self, Payments};
 
 mod account;
 mod public;
+mod sales;
 
 type Town = State<Arc<Community>>;
 
@@ -66,6 +69,14 @@ pub fn router(community: Arc<Community>) -> Router {
             same_origin,
         ))
         .with_state(community)
+}
+
+/// The pages that read payments: the developer's sales and payouts. Only safe methods, so the
+/// form origin check isn't needed.
+pub fn payments_router(payments: Arc<Payments>) -> Router {
+    Router::new()
+        .route("/account/sales", get(sales::sales))
+        .with_state(payments)
 }
 
 async fn stylesheet() -> Response {
@@ -153,6 +164,12 @@ impl From<listings::Error> for Failure {
     }
 }
 
+impl From<payments::Error> for Failure {
+    fn from(error: payments::Error) -> Self {
+        Self(error.clone().into_response().status(), error.message())
+    }
+}
+
 impl From<community::Error> for Failure {
     fn from(error: community::Error) -> Self {
         Self(error.clone().into_response().status(), error.message())
@@ -228,7 +245,20 @@ impl FromRequestParts<Arc<Community>> for Session {
         parts: &mut Parts,
         town: &Arc<Community>,
     ) -> Result<Self, Response> {
-        let market = town.listings().market();
+        Self::of(parts, town.listings().market()).await
+    }
+}
+
+impl FromRequestParts<Arc<Payments>> for Session {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, till: &Arc<Payments>) -> Result<Self, Response> {
+        Self::of(parts, till.listings().market()).await
+    }
+}
+
+impl Session {
+    async fn of(parts: &Parts, market: &Marketplace) -> Result<Self, Response> {
         let token = cookie(&parts.headers, SESSION).unwrap_or_default();
         let principal = match market.authenticate(&token).await {
             Ok(principal) => principal,

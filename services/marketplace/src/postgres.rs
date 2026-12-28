@@ -67,6 +67,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "refunds",
         include_str!("../migrations/0011_refunds.sql"),
     ),
+    (13, "ledger", include_str!("../migrations/0013_ledger.sql")),
 ];
 
 fn migrator() -> Migrator {
