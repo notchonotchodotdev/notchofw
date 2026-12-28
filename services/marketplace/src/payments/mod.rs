@@ -53,6 +53,10 @@ pub const REFRESH_WINDOW: i64 = 5 * 60;
 pub const CHECKOUT_REUSE: i64 = 86_400;
 /// The license ids one refresh request asks for at most.
 pub const MAX_REFRESH: usize = 100;
+/// The most license revocations the revocation list carries, the newest: about 2 MB, so they
+/// never crowd blocks and key revocations out of the hosts' 4 MB (`catalog::REVOCATIONS_LIMIT`,
+/// NOT-545). An older one still ends its tokens: its devices' next refresh answers `revoked`.
+pub const MAX_LICENSE_REVOCATIONS: usize = 10_000;
 
 /// Why a payments request failed; [`Error::code`] is the API's stable `code`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -838,7 +842,8 @@ impl Payments {
     }
 
     /// The revocation list (ADR 0032 §5, ADR 0033 §5): the version blocks and the revoked
-    /// licenses, by when they were revoked, leaving out those whose tokens have expired anyway.
+    /// licenses, by when they were revoked, leaving out those whose tokens have expired anyway,
+    /// the newest [`MAX_LICENSE_REVOCATIONS`] at most.
     /// It is built again only once the store's generation moves or it is an hour old
     /// (`listings::REBUILD_SECONDS`).
     pub async fn revocations(&self) -> Result<RevocationList> {
@@ -863,6 +868,8 @@ impl Payments {
                 signature: l.revoke_signature.unwrap_or_default(),
             })
             .collect();
+        let over = list.licenses.len().saturating_sub(MAX_LICENSE_REVOCATIONS);
+        list.licenses.drain(..over);
         Ok(list)
     }
 

@@ -3693,6 +3693,190 @@ mod licensed {
     }
 
     #[test]
+    fn paying_during_a_trial_is_claimed_and_replaces_the_trial() {
+        // The trial runs, but its plugin still claims a token: the server answers the purchase
+        // in its place once paid (NOT-545).
+        let trial = token(Kind::Trial, Some(NOW + 7 * DAY));
+        let (mut rig, market) = marketed(Some(trial), MARKET_URL);
+        assert!(rig.running(ID));
+        rig.advance(FIRST_CHECK);
+        let [at] = refreshes(&market).try_into().unwrap();
+        assert_eq!(sent(&market, at).plugins, [ID]);
+        let effects = rig.answer(&market, at, tokens(&[&claimed("lic_2", 7)]));
+        assert!(notices(&effects).is_empty(), "{effects:?}");
+        assert!(rig.running(ID));
+        assert_eq!(rig.token(), Some(claimed("lic_2", 7)));
+        assert_eq!(
+            rig.manager.license(ID),
+            Some(LicenseState::Licensed { until: None })
+        );
+        // Bought: the next day claims nothing.
+        rig.advance(CHECK_EVERY);
+        assert_eq!(refreshes(&market), [at]);
+    }
+
+    #[test]
+    fn a_claimed_token_that_doesn_t_run_never_replaces_a_running_trial() {
+        // A purchase of older versions the server answers for the plugin leaves its trial running.
+        let trial = token(Kind::Trial, Some(NOW + 7 * DAY));
+        let (mut rig, market) = marketed(Some(trial.clone()), MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let at = refreshes(&market)[0];
+        let mut older: Json = serde_json::from_str(&claimed("lic_2", 7)).unwrap();
+        older["license"]["versions"] = json!("^0.9.0");
+        let license: License = serde_json::from_value(older["license"].clone()).unwrap();
+        let older = issue(&license, &key(7)).to_json();
+        let effects = rig.answer(&market, at, tokens(&[&older]));
+        assert!(notices(&effects).is_empty(), "{effects:?}");
+        assert!(rig.running(ID));
+        assert_eq!(rig.token(), Some(trial));
+    }
+
+    // ---- A clock that jumped ahead (NOT-545) ----
+
+    /// `ID`'s `kind` license `id` on this device, issued by the marketplace at `issued`.
+    fn issued(id: &str, kind: Kind, issued: u64, expires: Option<u64>) -> String {
+        let license = License {
+            id: id.to_owned(),
+            plugin: ID.to_owned(),
+            kind,
+            versions: None,
+            device: key(5).public().to_string(),
+            issued,
+            expires,
+            refresh: (kind == Kind::Subscription).then_some(issued + DAY),
+        };
+        issue(&license, &key(7)).to_json()
+    }
+
+    /// The rig's wall clock, in seconds since 1970.
+    fn wall(rig: &Rig) -> u64 {
+        let wall = rig.clock.wall().duration_since(SystemTime::UNIX_EPOCH);
+        wall.unwrap().as_secs()
+    }
+
+    fn set_wall(rig: &Rig, at: u64) {
+        rig.clock
+            .set_wall(SystemTime::UNIX_EPOCH + Duration::from_secs(at));
+    }
+
+    #[test]
+    fn a_host_stuck_in_2030_recovers_with_its_next_refresh() {
+        let jumped = NOW + 4 * 365 * DAY;
+        for (kind, expires) in [
+            (Kind::Subscription, Some(NOW + 30 * DAY)),
+            (Kind::Trial, Some(NOW + 7 * DAY)),
+        ] {
+            let (mut rig, market) = marketed(Some(issued("lic_1", kind, NOW, expires)), MARKET_URL);
+            assert!(rig.running(ID));
+            // The clock jumps years ahead for one check: the time seen follows it.
+            set_wall(&rig, jumped);
+            rig.advance(FIRST_CHECK);
+            assert!(!rig.running(ID), "{kind:?}");
+            assert_eq!(rig.manager.registry().seen(), jumped + 60);
+            let at = refreshes(&market)[0];
+            rig.answer(&market, at, Err(HttpError::TimedOut));
+            // Back to the right time: the refresh is signed with the wall clock, which the
+            // marketplace accepts, not the time seen.
+            set_wall(&rig, NOW + DAY);
+            rig.advance(CHECK_EVERY);
+            assert!(!rig.running(ID), "the time seen still counts");
+            let [_, at] = refreshes(&market).try_into().unwrap();
+            assert_eq!(sent(&market, at).time, wall(&rig), "{kind:?}");
+            // The fresh token's issued time, signed by the marketplace, bounds the time seen.
+            let fresh = issued("lic_1", kind, wall(&rig), expires);
+            let effects = rig.answer(&market, at, tokens(&[&fresh]));
+            assert!(notices(&effects).is_empty(), "{effects:?}");
+            assert_eq!(rig.manager.registry().seen(), wall(&rig));
+            assert!(rig.running(ID), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_fresh_token_never_moves_a_time_seen_within_a_day_of_it_nor_below_it() {
+        // Issued a day before the time seen: a clock a little ahead keeps its time.
+        let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let seen = rig.manager.registry().seen();
+        let at = refreshes(&market)[0];
+        let fresh = issued("lic_1", Kind::Purchase, seen - DAY, None);
+        rig.answer(&market, at, tokens(&[&fresh]));
+        assert_eq!(rig.manager.registry().seen(), seen);
+        // Issued after the wall clock reads: the time seen drops to it, not to the wall clock.
+        let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), MARKET_URL);
+        set_wall(&rig, NOW + 9 * DAY);
+        rig.advance(FIRST_CHECK);
+        let at = refreshes(&market)[0];
+        set_wall(&rig, NOW);
+        let fresh = issued("lic_1", Kind::Purchase, NOW + 5 * DAY, None);
+        rig.answer(&market, at, tokens(&[&fresh]));
+        assert_eq!(rig.manager.registry().seen(), NOW + 5 * DAY);
+        // A token that doesn't verify moves nothing.
+        let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), MARKET_URL);
+        set_wall(&rig, NOW + 9 * DAY);
+        rig.advance(FIRST_CHECK);
+        let at = refreshes(&market)[0];
+        let mut forged: Json = serde_json::from_str(&fresh).unwrap();
+        forged["license"]["issued"] = json!(NOW);
+        rig.answer(&market, at, tokens(&[&forged.to_string()]));
+        assert_eq!(rig.manager.registry().seen(), NOW + 9 * DAY + 60);
+    }
+
+    #[test]
+    fn a_bounded_time_seen_that_cannot_be_saved_is_logged_and_the_token_kept() {
+        let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), MARKET_URL);
+        set_wall(&rig, NOW + 9 * DAY);
+        rig.advance(FIRST_CHECK);
+        let seen = rig.manager.registry().seen();
+        set_wall(&rig, NOW);
+        *lock(&rig.registry_store.fails_after) = Some(0);
+        let fresh = issued("lic_1", Kind::Purchase, NOW, None);
+        let at = refreshes(&market)[0];
+        rig.answer(&market, at, tokens(&[&fresh]));
+        assert_eq!(
+            rig.manager.registry().seen(),
+            seen,
+            "not saved, not changed"
+        );
+        assert_eq!(rig.token(), Some(fresh));
+        let errors = rig.logged(Level::Error);
+        assert!(
+            (errors.iter()).any(|e| e.starts_with("the time seen couldn't be saved: ")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn a_fresh_token_for_a_plugin_whose_code_doesn_t_read_is_kept_and_moves_no_time_seen() {
+        let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), MARKET_URL);
+        set_wall(&rig, NOW + 9 * DAY);
+        rig.advance(FIRST_CHECK);
+        let at = refreshes(&market)[0];
+        rig.answer(&market, at, Err(HttpError::TimedOut));
+        let seen = rig.manager.registry().seen();
+        assert_eq!(seen, NOW + 9 * DAY + 60);
+        set_wall(&rig, NOW);
+        // Its code no longer reads at the next launch, so its token can't be checked.
+        let code = Code {
+            manifest: "{".to_owned(),
+            bundle: bundle("1.0.0"),
+            source_map: None,
+        };
+        rig.files.replace(ID, &package_of(&code)).unwrap();
+        let answers = market.answers.clone();
+        let post: Post = Arc::new(move |answer| lock(&answers).push(answer));
+        let updates = Updates::new(market.client.clone(), post, Arc::new(AtomicU64::new(0)));
+        rebuild_with(&mut rig, true, Some(updates.with_market(MARKET_URL)));
+        rig.launch();
+        rig.advance(FIRST_CHECK);
+        let at = *refreshes(&market).last().unwrap();
+        let fresh = issued("lic_1", Kind::Purchase, NOW, None);
+        rig.answer(&market, at, tokens(&[&fresh]));
+        assert_eq!(rig.token(), Some(fresh));
+        assert_eq!(rig.manager.registry().seen(), seen);
+    }
+
+    #[test]
     fn opening_buy_or_restore_polls_for_the_token_until_the_plugin_runs() {
         let (mut rig, market) = marketed(None, MARKET_URL);
         rig.advance(FIRST_CHECK);

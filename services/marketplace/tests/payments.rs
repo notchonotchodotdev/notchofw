@@ -6,13 +6,15 @@ mod support;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use notcho_core::catalog::REVOCATIONS_LIMIT;
 use notcho_core::license::{GRACE, Kind, LicenseFile, refresh_request};
 use notcho_core::signature::DeveloperKey;
 use notcho_marketplace::accounts::{Error as AccountError, Principal};
 use notcho_marketplace::community::{Action, Moderation};
 use notcho_marketplace::listings::{self, REBUILD_SECONDS, State};
 use notcho_marketplace::payments::{
-    Activation, CHECKOUT_REUSE, Cutover, Entry, Error, Model, Period, Price, Revoked, is_price,
+    Activation, CHECKOUT_REUSE, Cutover, Entitlement, Entry, Error, MAX_LICENSE_REVOCATIONS, Model,
+    Period, Price, Revoked, is_price,
 };
 use notcho_marketplace::ports::Clock;
 use notcho_marketplace::store::{Account, Token};
@@ -1372,6 +1374,41 @@ async fn a_refund_revokes_the_license_at_once_and_signs_its_revocation() {
     let views = shop.payments.licenses(&bob).await.unwrap();
     assert_eq!(views[0].revoked.as_ref().unwrap().reason, "refunded");
     shop.payments.checkout(&bob, ID, IP, None).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_list_carries_the_newest_license_revocations_up_to_their_limit() {
+    // So refunds never crowd out blocks and key revocations past the hosts' 4 MB (NOT-545); an
+    // older one still ends its tokens at their next refresh.
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    for n in 0..=MAX_LICENSE_REVOCATIONS as i64 {
+        let license = Entitlement {
+            id: format!("lic_{n:032}"), // as long as the real ones
+            account_id: "acc".to_owned(),
+            listing_id: ID.to_owned(),
+            order_id: Some(format!("ord_{n}")),
+            kind: Kind::Purchase,
+            versions: None,
+            period_end: None,
+            revoked_at: Some(START + n),
+            revoke_reason: Some("chargeback".to_owned()),
+            revoke_signature: Some("x".repeat(86)),
+            created_at: START,
+        };
+        assert!(shop.store.insert_license(&license).await.unwrap());
+    }
+    let list = shop.payments.revocations().await.unwrap();
+    assert_eq!(list.licenses.len(), MAX_LICENSE_REVOCATIONS);
+    assert_eq!(
+        list.licenses[0].license,
+        format!("lic_{:032}", 1),
+        "the oldest left out"
+    );
+    let last = format!("lic_{MAX_LICENSE_REVOCATIONS:032}");
+    assert_eq!(list.licenses.last().unwrap().license, last);
+    let bytes = serde_json::to_vec(&list.licenses).unwrap().len();
+    assert!(bytes < REVOCATIONS_LIMIT / 2, "{bytes}");
 }
 
 #[tokio::test]

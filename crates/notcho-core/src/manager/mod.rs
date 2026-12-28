@@ -341,10 +341,13 @@ impl Manager {
         }
     }
 
-    /// The installed paid plugins whose license doesn't let them run: their tokens are claimed.
+    /// The installed paid plugins whose license doesn't let them run, or runs as a trial: their
+    /// tokens are claimed, so paying during a trial is picked up (the server prefers the paid).
     fn unclaimed(&self) -> Vec<String> {
+        let paid =
+            |state: LicenseState| state.runs() && !matches!(state, LicenseState::Trial { .. });
         (self.registry.entries().keys())
-            .filter(|plugin| self.license(plugin).is_some_and(|state| !state.runs()))
+            .filter(|plugin| self.license(plugin).is_some_and(|state| !paid(state)))
             .cloned()
             .collect()
     }
@@ -375,9 +378,11 @@ impl Manager {
         if ids.is_empty() && plugins.is_empty() {
             return;
         }
+        // Signed with the wall clock, which the server checks, not a time seen that ran ahead.
+        let wall = latest(0, licenses.clock.wall());
         // Used once per device, which a per-process random hash of the time is.
         let nonce = format!("{:016x}", RandomState::new().hash_one(now));
-        let request = refresh_request(&*licenses.device, &ids, &plugins, &nonce, now);
+        let request = refresh_request(&*licenses.device, &ids, &plugins, &nonce, wall);
         let body = serde_json::to_vec(&request).expect("a refresh request serialises");
         let updates = self
             .updates
@@ -421,13 +426,24 @@ impl Manager {
             let Some(plugin) = id.and_then(|id| self.licensed(id)).or(claimed) else {
                 continue;
             };
+            let issued = token.license.get("issued").and_then(Json::as_u64);
             let token = token.to_json();
             let state = (self.installed.get(&plugin))
                 .and_then(|manifest| self.license_state(&plugin, manifest, now, Some(&token)));
-            if let Some(LicenseState::Invalid(e)) = state {
-                let message = format!("a refreshed license was refused: {e}");
-                self.log(Level::Warn, &plugin, &message);
-                continue;
+            match state {
+                Some(LicenseState::Invalid(e)) => {
+                    let message = format!("a refreshed license was refused: {e}");
+                    self.log(Level::Warn, &plugin, &message);
+                    continue;
+                }
+                // One that doesn't run never replaces one that does: a claimed purchase of other
+                // versions leaves a trial running.
+                Some(state) if !state.runs() && self.license(&plugin).is_some_and(|l| l.runs()) => {
+                    continue;
+                }
+                // Not checked: its plugin's code doesn't read.
+                None => {}
+                Some(_) => self.bound_seen(&plugin, issued.unwrap_or_default()),
             }
             effects.extend(self.store_license(&plugin, Some(token), None, timers));
         }
@@ -455,6 +471,17 @@ impl Manager {
             return Vec::new();
         }
         self.relicense(plugin, why, timers)
+    }
+
+    /// Bounds the time seen by a fresh token's `issued` ([`Registry::bound_seen`], NOT-545). The
+    /// token verified, so `issued` is the marketplace's signed time: the time seen never drops
+    /// below the marketplace's clock, and no trial or subscription runs past its end.
+    fn bound_seen(&mut self, plugin: &str, issued: u64) {
+        let wall = (self.licenses.as_ref()).map_or(0, |l| latest(0, l.clock.wall()));
+        if let Err(e) = self.registry.bound_seen(issued, wall) {
+            let message = format!("the time seen couldn't be saved: {e}");
+            self.log(Level::Error, plugin, &message);
+        }
     }
 
     fn refresh_failed(&self, error: Message) {
@@ -528,14 +555,21 @@ impl Manager {
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, ManagerError> {
-        let keys: Vec<PublicKey> = (self.licenses.iter())
-            .flat_map(|licenses| licenses.keys.values().flatten().copied())
-            .collect();
-        if !self.registry.revoke_license(revocation, &keys)? {
+        if !self
+            .registry
+            .revoke_license(revocation, &self.license_keys())?
+        {
             return Ok(Vec::new());
         }
         let effects = self.relicense_running(timers);
         Ok(self.settle(effects, permissions, timers))
+    }
+
+    /// Every marketplace's license keys.
+    fn license_keys(&self) -> Vec<PublicKey> {
+        (self.licenses.iter())
+            .flat_map(|licenses| licenses.keys.values().flatten().copied())
+            .collect()
     }
 
     /// Checks the license of each running plugin again: one that may no longer run stops, with
@@ -1194,9 +1228,13 @@ impl Manager {
         for block in list.blocks {
             effects.extend(self.block(block, permissions, timers).unwrap_or_default());
         }
-        for revocation in list.licenses {
-            let revoked = self.revoke_license(revocation, permissions, timers);
-            effects.extend(revoked.unwrap_or_default());
+        // Applied in memory and saved once: a list may carry many.
+        if let Ok(true) = self
+            .registry
+            .revoke_licenses(list.licenses, &self.license_keys())
+        {
+            let stopped = self.relicense_running(timers);
+            effects.extend(self.settle(stopped, permissions, timers));
         }
         effects
     }

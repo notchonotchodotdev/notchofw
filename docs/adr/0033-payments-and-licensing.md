@@ -101,7 +101,7 @@ The check is in the core (`notcho_core::license`, new), like `trust` and `feed`:
 - **Clocks.** The core keeps the latest wall-clock time it has seen (in the registry, beside the pins) and checks expiry against the later of that and the clock, so winding the clock back doesn't extend a trial. A clock wound forward and back only shortens grace once.
 - **States the user sees** (NOT-488): `Trial` (days left, a Buy button), `Licensed`, `Grace` (renewal pending, a notice), and the buy state when `Missing`, `Expired`, `OutOfRange` or `Revoked`: the plugin's slot shows its name, the reason and **Buy…** and **Restore Purchase…** (which opens sign-in in the browser and activates this device). Settings lists each paid plugin's state. A plugin that stops mid-session (a revocation arrives) is unloaded with a notice, as a revoked key's plugins are today.
 - **Restoring.** Sign-in happens in the browser. The app gets the tokens through a one-time code it polls for (as RFC 8628's device flow does in ADR 0032 §2) or a `notcho://` callback; it keeps no session, only the tokens, in the registry next to the plugin's entry.
-- **Grandfathering.** A plugin installed while its listing was free keeps running without a license on that device: the registry records that it was installed free, at which version, and the check passes for versions up to the first paid one. The developer can choose to make only new major versions paid.
+- **Grandfathering.** A plugin installed while its listing was free keeps running without a license on that device: the versions published while it was free carry no `license` field, so they never need a token. The developer can choose to make only new major versions paid. (Amended 2026-12-28, NOT-545: the registry records no free install, and a paid version needs a token on every device; see Free-to-paid cutover below.)
 - **Standalone apps** (ADR 0030) run the same core, so the same check runs in single-app mode: the app's own device key, tokens and buy state, with **Buy…** opening the listing's page. When a standalone app is a guest, it checks its license before handing its plugin over, and `handoff.register` gains an optional `license` (the token): the host checks its signature, plugin, version and revocation (not `device`, which is the guest's key) and shows its state. A standalone app sold outside the marketplace may use its developer's own licensing; it then declares no `license` field and this ADR doesn't apply.
 - **Developer Mode** (spec §13.4) skips the check for a plugin loaded from the developer's own connection, so developers can test paid plugins; a package installed normally is always checked.
 
@@ -197,7 +197,7 @@ The owner chose the recommendations. Business items stay open and don't block th
 5. **Prices:** the proposed steps and the $1.99 minimum.
 6. **Activations:** 5 devices per license.
 7. **Grace:** 14 days for subscriptions; one-time purchases never stop for being offline.
-8. **Refunds:** the vendor's default policy; a refund revokes the license at once.
+8. **Refunds:** the vendor's default policy; a refund revokes the license at once on the server, and hosts stop it within about a day.
 9. **Payouts:** monthly, a 30-day hold, a $50 minimum; the payout service and countries: open.
 10. **Free to paid:** existing installs are grandfathered.
 11. **Standalone apps sold elsewhere:** their licensing is the developer's.
@@ -257,9 +257,9 @@ What NOT-537 left open:
 
 ## Refunds and chargebacks (NOT-490)
 
-- **A refund revokes at once,** full or partial (Decisions 8 makes no exception; the operator decides a partial refund with the vendor, knowing it ends the license). A chargeback revokes the same way and marks its order disputed; the account's checkouts are refused (409 `disputed`) until the vendor reports the dispute closed. Trials stay open to it.
+- **A refund revokes at once** on the server, and reaches hosts within about a day: at their next daily revocation fetch, or a refresh that comes first, which answers `revoked`. Full or partial (Decisions 8 makes no exception; the operator decides a partial refund with the vendor, knowing it ends the license). A chargeback revokes the same way and marks its order disputed; the account's checkouts are refused (409 `disputed`) until the vendor reports the dispute closed. Trials stay open to it.
 - **The revocation is signed when it is made,** by the license key through the `Signer` port, and kept with the license, so serving the list signs nothing and a KMS is called once per revocation. A signer that is down fails the webhook, which isn't recorded, so the vendor's retry revokes.
-- **The list drops an entry** once its license's tokens would have expired anyway (a trial's end; a subscription's period end plus `GRACE`); a purchase's entry stays for good.
+- **The list drops an entry** once its license's tokens would have expired anyway (a trial's end; a subscription's period end plus `GRACE`); a purchase's entry stays for good, among the newest 10,000 (NOT-545, below).
 - **Activations stay** with a revoked license, so its devices' refreshes answer `revoked` rather than `not_activated`, and restoring purchases lists it with `revoked: { at, reason }`.
 - **Out of order:** a refund or chargeback for an order without a license yet is 404 and not recorded; the vendor retries it after the payment event.
 
@@ -277,3 +277,10 @@ What NOT-537 left open:
 - **Statements** follow Decisions 9 per calendar month (UTC): due 30 days after the month ends, or once the vendor's payout covering it arrives if later (the `PaymentVendor` port gives the schedule); below $50, or negative after refunds, the balance carries over, which nets refunds after a payout against the next one.
 - **The dashboard** is a website page, `/account/sales`, with counts and amounts only (§6); revenue by country, churn, trial conversion and the CSV export wait for the vendor, which knows the country.
 - **Not built here:** recording payouts made and the developers' tax details, which need the payout service (Decisions 9, open); holding payouts for open reports or unusual patterns (§7).
+
+## Host licenses: trials, clocks, long lists and the cutover (NOT-545, 2026-12-28)
+
+- **Paying during a trial.** A plugin running on a trial still claims a token with the daily check and the Buy… poll, so a purchase or subscription made during the trial replaces it with the next claim; the server answers the paid license before the trial. A claimed token that doesn't run (a purchase of other versions) never replaces a running trial.
+- **A clock that jumped ahead.** Refresh requests carry the wall clock, not the latest time seen, so the server's 5-minute window accepts them. A fresh token that verifies bounds the time seen: seen more than a day past the token's `issued` drops to the wall clock, or to `issued` if later. `issued` is signed by the marketplace, so this never drops the time below the marketplace's clock and extends no trial; within a day, a clock a little fast keeps its time.
+- **Long revocation lists.** The list carries the newest 10,000 license revocations at most (about 2 MB of the hosts' 4 MB), so refunds never crowd out blocks and key revocations; a host that missed an older one stops its tokens at their next refresh. Hosts keep a list's license revocations with one registry save.
+- **Free-to-paid cutover.** Not built on hosts, on purpose: free versions carry no `license`, so they run without a token everywhere, which is the grandfathering that holds. Running a paid version free on a device that installed it free would need a record the host trusts; the registry is a file the user can edit, so a local record would let anyone run paid versions free, and the marketplace signs no per-device grant. The cutover the server records (`{ at, version }`) stays for the developer and support. The update to the first paid version is offered as any update, and declining it keeps the free one.

@@ -6,7 +6,7 @@
 //! marketplaces' version blocks and their lifts (ADR 0031), and for paid plugins their license tokens, the
 //! revoked licenses and the latest wall-clock time seen (ADR 0033).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::sync::Arc;
@@ -34,6 +34,7 @@ const BLOCKS: &str = "#blocks";
 const UNBLOCKS: &str = "#unblocks";
 const LICENSE_REVOCATIONS: &str = "#license-revocations";
 const SEEN: &str = "#seen";
+const DAY: u64 = 24 * 60 * 60;
 
 /// What the registry keeps beside the entries.
 #[derive(Debug, Clone, Default)]
@@ -396,6 +397,29 @@ impl Registry {
         Ok(true)
     }
 
+    /// Keeps each of `revocations` that one of the license `keys` signed and isn't kept yet, with
+    /// one save (a list's, NOT-545); the rest are dropped. Whether any is new.
+    pub fn revoke_licenses(
+        &mut self,
+        revocations: Vec<LicenseRevocation>,
+        keys: &[PublicKey],
+    ) -> Result<bool, RegistryError> {
+        let mut kept = self.kept.clone();
+        let mut ids: BTreeSet<String> = self.revoked_licenses().into_iter().collect();
+        for revocation in revocations {
+            if keys.iter().any(|key| revocation.verify_by(key))
+                && ids.insert(revocation.license.clone())
+            {
+                kept.license_revocations.push(revocation);
+            }
+        }
+        if kept.license_revocations.len() == self.kept.license_revocations.len() {
+            return Ok(false);
+        }
+        self.save_with(self.entries.clone(), kept)?;
+        Ok(true)
+    }
+
     /// The latest wall-clock time seen, in seconds since 1970 (UTC).
     #[must_use]
     pub fn seen(&self) -> u64 {
@@ -412,6 +436,19 @@ impl Registry {
             self.save_with(self.entries.clone(), kept)?;
         }
         Ok(self.kept.seen)
+    }
+
+    /// Drops a time seen more than a day past `issued`, the marketplace's signed time of a token
+    /// it just sent, back to `wall`, or to `issued` if later (NOT-545): a clock that jumped ahead
+    /// once would otherwise end trials and subscriptions for good, and within a day an honest
+    /// clock a little fast keeps its time.
+    pub fn bound_seen(&mut self, issued: u64, wall: u64) -> Result<(), RegistryError> {
+        if self.kept.seen <= issued.saturating_add(DAY) {
+            return Ok(());
+        }
+        let mut kept = self.kept.clone();
+        kept.seen = wall.max(issued);
+        self.save_with(self.entries.clone(), kept)
     }
 
     /// Stores `plugin`'s license token, or (`None`) forgets it.

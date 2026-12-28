@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -143,6 +143,7 @@ fn laptop() -> DisplayInfo {
 struct Store {
     inner: MemoryKvStore,
     unwritable: AtomicBool,
+    saves: AtomicUsize,
 }
 
 impl KvStore for Store {
@@ -154,6 +155,7 @@ impl KvStore for Store {
         if self.unwritable.load(Ordering::Relaxed) {
             return Err(KvError::Io(std::io::ErrorKind::PermissionDenied.into()));
         }
+        self.saves.fetch_add(1, Ordering::Relaxed);
         self.inner.flush(entries)
     }
 }
@@ -1243,6 +1245,62 @@ fn the_list_s_entries_are_applied_key_revocations_blocks_and_licenses() {
         rig.driver.manager().plugins(&[])[0].enabled,
         "the user's choice stands"
     );
+    assert_eq!(
+        rig.driver.manager().registry().revoked_licenses(),
+        ["lic_1"]
+    );
+}
+
+#[test]
+fn a_list_s_license_revocations_are_kept_with_one_save() {
+    // A list of many is applied in memory and saved once, not once per entry (NOT-545).
+    let mut rig = marketed("https://market.example.com");
+    rig.advance(FIRST_CHECK);
+    let mut licenses: Vec<_> = (0..50)
+        .map(|n| revoke_license(&key(8), &format!("lic_{n}"), "refunded"))
+        .collect();
+    licenses.push(revoke_license(&key(8), "lic_7", "again"));
+    licenses.push(revoke_license(&key(4), "lic_x", "forged"));
+    let listed = RevocationList {
+        v: 1,
+        licenses,
+        ..RevocationList::default()
+    };
+    let before = rig.store.saves.load(Ordering::Relaxed);
+    rig.respond(0, ok(list(&listed)));
+    assert_eq!(rig.store.saves.load(Ordering::Relaxed), before + 1);
+    let revoked = rig.driver.manager().registry().revoked_licenses();
+    assert_eq!(revoked.len(), 50, "each once, the forged one dropped");
+    assert_eq!(revoked[7], "lic_7");
+    // The same list again saves nothing.
+    rig.advance(CHECK_EVERY);
+    let again = list_requests(&rig)[1];
+    rig.respond(again, ok(list(&listed)));
+    assert_eq!(rig.store.saves.load(Ordering::Relaxed), before + 1);
+}
+
+#[test]
+fn a_list_s_license_revocations_that_cannot_be_saved_are_kept_by_the_next_list() {
+    let mut rig = marketed("https://market.example.com");
+    rig.advance(FIRST_CHECK);
+    rig.store.unwritable.store(true, Ordering::Relaxed);
+    let licensed = RevocationList {
+        v: 1,
+        licenses: vec![revoke_license(&key(8), "lic_1", "refunded")],
+        ..RevocationList::default()
+    };
+    rig.respond(0, ok(list(&licensed)));
+    assert!(
+        rig.driver
+            .manager()
+            .registry()
+            .revoked_licenses()
+            .is_empty()
+    );
+    rig.store.unwritable.store(false, Ordering::Relaxed);
+    rig.advance(CHECK_EVERY);
+    let again = list_requests(&rig)[1];
+    rig.respond(again, ok(list(&licensed)));
     assert_eq!(
         rig.driver.manager().registry().revoked_licenses(),
         ["lic_1"]
