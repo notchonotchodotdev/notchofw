@@ -7,3 +7,11 @@ mod support;
 async fn the_memory_store_passes_the_contract() {
     support::contract::contract(&support::MemoryStore::default()).await;
 }
+
+#[test]
+fn each_secret_kind_is_stored_under_its_own_name() {
+    use notcho_marketplace::store::SecretKind;
+    assert_eq!(SecretKind::SignInLink.as_str(), "sign-in-link");
+    assert_eq!(SecretKind::OAuthState.as_str(), "oauth-state");
+    assert_eq!(SecretKind::KeyChallenge.as_str(), "key-challenge");
+}

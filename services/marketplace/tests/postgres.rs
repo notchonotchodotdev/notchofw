@@ -7,7 +7,7 @@
 mod support;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use notcho_marketplace::postgres::PgStore;
@@ -70,16 +70,23 @@ impl Server {
         text.push_str(&settings);
         std::fs::write(&conf, text).unwrap();
         let log = dir.path().join("log");
-        run(
-            "pg_ctl",
-            &[
-                "-D".as_ref(),
-                data.as_os_str(),
-                "-l".as_ref(),
-                log.as_os_str(),
-                "-w".as_ref(),
-                "start".as_ref(),
-            ],
+        // The server pg_ctl starts inherits its standard handles: on Windows a pipe it holds open
+        // never ends, so waiting for pg_ctl's output would wait for the server. Its log has it all.
+        let started = Command::new(bin.join("pg_ctl"))
+            .arg("-D")
+            .arg(&data)
+            .arg("-l")
+            .arg(&log)
+            .args(["-w", "start"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(
+            started.success(),
+            "pg_ctl start: {}",
+            std::fs::read_to_string(&log).unwrap_or_default()
         );
         Self {
             bin,
@@ -100,7 +107,10 @@ impl Drop for Server {
             .arg("-D")
             .arg(&self.data)
             .args(["-m", "immediate", "stop"])
-            .output();
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
