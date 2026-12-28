@@ -337,7 +337,12 @@ describe("node ports", () => {
       status: 400,
       body: '{"error":"slow_down"}',
     });
-    expect(seen).toEqual([{ method: "POST", url: "/v1/auth/token?x=1", header: "yes", body: "a=b" }]);
+    // Bytes go as they are: a package upload.
+    expect((await ports.request(url, { method: "PUT", headers: {}, body: new Uint8Array([104, 105]) }))?.status).toBe(400);
+    expect(seen).toEqual([
+      { method: "POST", url: "/v1/auth/token?x=1", header: "yes", body: "a=b" },
+      { method: "PUT", url: "/v1/auth/token?x=1", header: undefined, body: "hi" },
+    ]);
     await new Promise((resolve) => server.close(resolve));
     expect(await ports.request(url, { method: "POST", headers: {} })).toBeUndefined();
   });

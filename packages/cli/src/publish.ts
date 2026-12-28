@@ -1,0 +1,125 @@
+import { basename, join, resolve } from "node:path";
+import type { Command } from "./cli.ts";
+import { EXIT } from "./cli.ts";
+import { type Answer, call, refusal, storedToken, waits } from "./market.ts";
+import { nativeNotcho } from "./native.ts";
+import type { Ports } from "./ports.ts";
+import { MANIFEST, parseObject } from "./project.ts";
+
+// `notcho publish` (spec §18, ADR 0032 §7): uploads the packed package, and app builds, to the marketplace for review.
+
+const LISTING = "--listing";
+const WAIT = "--wait";
+const OSES = ["macos", "windows", "linux"];
+/** How often `--wait` asks whether review is over. */
+const POLL_MS = 30_000;
+const PENDING = "pending";
+/** What to do about a refusal, after the marketplace's own message. */
+const HINTS: Readonly<Record<string, string>> = {
+  unauthorized: ": run notcho login",
+  not_found: ": create the listing with notcho publish --listing",
+};
+
+/** The marketplace's `{ error: { code, message } }` as `message (code)` and a hint, else as `refusal` reads it. */
+function explain(answer: Answer): string {
+  const { code, message } = (answer.json.error ?? {}) as { code?: unknown; message?: unknown };
+  if (typeof code !== "string" || typeof message !== "string") return refusal(answer);
+  return `${message} (${code})${HINTS[code] ?? ""}`;
+}
+
+/** The `state` of an answer with one, else why there is none. */
+function stateOf(answer: Answer | { error: string }): { state: string } | { error: string } {
+  if ("error" in answer) return answer;
+  const { state } = answer.json;
+  return typeof state === "string" && answer.status < 300 ? { state } : { error: explain(answer) };
+}
+
+/** The listing's metadata (ADR 0032 §7): notcho.json's name and description, under package.json's `marketplace`. */
+function listingInput(project: string, ports: Ports, manifest: Record<string, unknown>): Record<string, unknown> | { error: string } {
+  const section = parseObject(ports.readText(join(project, "package.json")))?.marketplace ?? {};
+  if (typeof section !== "object" || Array.isArray(section)) return { error: "package.json's marketplace must be an object" };
+  const input = { kind: "plugin", name: manifest.name, summary: manifest.description, ...section } as Record<string, unknown>;
+  if (typeof input.summary !== "string") {
+    return { error: "the listing needs a summary: a description in notcho.json, or marketplace.summary in package.json" };
+  }
+  return input;
+}
+
+export function publishCommand(ports: Ports): Command {
+  return {
+    name: "publish",
+    summary: "upload <id>-<version>.notchoplugin, and app builds, to the marketplace for review",
+    flags: {
+      [LISTING]: "first create the listing, or replace its metadata, from notcho.json and package.json's marketplace section",
+      [WAIT]: "wait until review is over and show the version's final state",
+    },
+    operands: { usage: "[<os>=<file>...]", summary: "app builds of this version to upload too, os being macos, windows or linux" },
+    async run({ project, flags, operands }) {
+      const fail = (reason: string) => {
+        ports.err(`notcho publish: ${reason}`);
+        return EXIT.failure;
+      };
+      const builds: { os: string; path: string }[] = [];
+      for (const operand of operands) {
+        // Without `=`, `os` loses its last letter and isn't one.
+        const at = operand.indexOf("=");
+        const [os, file] = [operand.slice(0, at), operand.slice(at + 1)];
+        if (!OSES.includes(os) || file === "") {
+          ports.err(`notcho publish: expected <os>=<file> with os macos, windows or linux, not "${operand}"`);
+          ports.err("Run notcho publish --help for its usage.");
+          return EXIT.usage;
+        }
+        builds.push({ os, path: resolve(ports.cwd, file) });
+      }
+      const native = nativeNotcho(ports);
+      if ("error" in native) return fail(native.error);
+      const manifest = parseObject(ports.readText(join(project, MANIFEST))) ?? {};
+      const { id, version } = manifest;
+      if (typeof id !== "string" || typeof version !== "string") return fail(`${MANIFEST} needs an id and a version: run notcho validate`);
+      const packagePath = join(project, `${id}-${version}.notchoplugin`);
+      const packageBytes = ports.readBytes(packagePath);
+      if (packageBytes === undefined) return fail(`${packagePath} doesn't exist: run notcho pack --sign first`);
+      const missing = builds.find((build) => !ports.exists(build.path));
+      if (missing !== undefined) return fail(`${missing.path} doesn't exist`);
+      const listing = flags.has(LISTING) ? listingInput(project, ports, manifest) : undefined;
+      if (listing !== undefined && "error" in listing) return fail(listing.error as string);
+
+      const stored = await storedToken(ports, native.path);
+      if (stored === undefined) return fail("not signed in to the marketplace: run notcho login first");
+      if ("error" in stored) return fail(stored.error);
+      const { token } = stored;
+      const path = `/v1/listings/${id}`;
+
+      if (listing !== undefined) {
+        const saved = await call(ports, "PUT", path, { json: listing }, token);
+        if ("error" in saved) return fail(saved.error);
+        if (saved.status !== 200) return fail(explain(saved));
+        ports.out(`saved the listing ${id}`);
+      }
+      const uploaded = stateOf(await call(ports, "POST", `${path}/versions`, { bytes: packageBytes, type: "application/zip" }, token));
+      if ("error" in uploaded) return fail(uploaded.error);
+      ports.out(`uploaded ${id} ${version}: ${uploaded.state}`);
+      for (const build of builds) {
+        const file = basename(build.path);
+        const bytes = ports.readBytes(build.path) as Uint8Array;
+        const url = `${path}/versions/${version}/builds/${build.os}?file=${encodeURIComponent(file)}`;
+        const built = stateOf(await call(ports, "PUT", url, { bytes, type: "application/octet-stream" }, token));
+        if ("error" in built) return fail(built.error);
+        ports.out(`uploaded the ${build.os} build ${file}: ${built.state}`);
+      }
+      if (!flags.has(WAIT)) return EXIT.ok;
+
+      let { state } = uploaded;
+      if (state === PENDING) ports.out("Waiting for review (Ctrl-C to stop)…");
+      const wait = waits(ports);
+      while (state === PENDING) {
+        if (!(await wait(POLL_MS))) return fail(`stopped waiting; ${id} ${version} is still in review`);
+        const polled = stateOf(await call(ports, "GET", `${path}/versions/${version}`, undefined, token));
+        if ("error" in polled) return fail(polled.error);
+        state = polled.state;
+        if (state !== PENDING) ports.out(`${id} ${version}: ${state}`);
+      }
+      return state === "published" ? EXIT.ok : EXIT.failure;
+    },
+  };
+}

@@ -3,7 +3,7 @@ import type { EntryKind, HttpResponse, Ports, Process, RunResult, Socket } from 
 
 export type Run = { command: string; args: string[]; cwd: string; env?: Record<string, string> };
 /** An HTTP request the CLI sent. */
-export type HttpCall = { url: string; method: string; headers: Record<string, string>; body?: string };
+export type HttpCall = { url: string; method: string; headers: Record<string, string>; body?: string | Uint8Array };
 
 /** A scripted program started with `spawn`: what it was sent, and hooks to make it write or exit. */
 export class FakeProcess implements Process {

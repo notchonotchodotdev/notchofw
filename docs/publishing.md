@@ -114,14 +114,56 @@ Tell your users what the plugin does and why it needs each permission. The app s
 
 ### Sign in to the marketplace
 
-The marketplace is being built, and `notcho publish` will upload to it. You can sign in and link your signing key already. Set up a second factor (an authenticator app) on your account on the website first, then:
+`notcho publish` uploads to the marketplace, which is being built. Set up a second factor (an authenticator app) on your account on the website first, then sign in and link your signing key once:
 
 ```sh
 bunx notcho login
 bunx notcho keys link 123456
 ```
 
-`notcho login` shows a code and opens the browser, where you approve it with a code from your authenticator app. It keeps a token that can publish in the OS keychain, beside your signing key. `notcho keys link` links that key to your account, with a fresh code from the authenticator app (here `123456`); the marketplace will take only uploads signed by a linked key. `notcho logout` ends the token and removes it from the keychain. `NOTCHO_MARKET_URL` points the CLI at another marketplace, such as one running locally.
+`notcho login` shows a code and opens the browser, where you approve it with a code from your authenticator app. It keeps a token that can publish in the OS keychain, beside your signing key. `notcho keys link` links that key to your account, with a fresh code from the authenticator app (here `123456`); the marketplace takes only uploads signed by a linked key. `notcho logout` ends the token and removes it from the keychain. `NOTCHO_MARKET_URL` points the CLI at another marketplace, such as one running locally.
+
+### Publish to the marketplace
+
+Pack and sign the version, then publish it. The first time, `--listing` creates the listing, which claims the plugin id:
+
+```sh
+bunx notcho pack --sign
+bunx notcho publish --listing
+```
+
+```text
+saved the listing com.example.focus
+uploaded com.example.focus 1.0.0: pending
+```
+
+The listing's name and summary come from `name` and `description` in `notcho.json`. Add a `marketplace` section to `package.json` for the rest, or to change them; run `notcho publish --listing` again whenever you edit it:
+
+```json
+{
+  "marketplace": {
+    "kind": "both",
+    "summary": "A focus timer in the notch.",
+    "description": "Longer text for the listing's page.",
+    "categories": ["productivity"],
+    "homepage": "https://example.com/focus",
+    "source": "https://github.com/example/focus",
+    "support": "https://example.com/support",
+    "icon": "https://example.com/focus/icon.png",
+    "screenshots": ["https://example.com/focus/1.png"]
+  }
+}
+```
+
+`kind` is `plugin` (the default), `app` or `both`. To offer the standalone app too, make it `app` or `both` and name each build after the command, as `<os>=<file>`:
+
+```sh
+bunx notcho publish macos=dist/Focus.dmg windows=dist/Focus-windows.zip
+```
+
+Each version goes to review first, so it shows as `pending`. `--wait` waits for review to end, asking every 30 seconds, and shows the final state; it exits 0 only when the version is published. Ctrl-C stops waiting; the version stays in review.
+
+When the marketplace refuses an upload, publish shows why, with its code: for example `the listing has this version or a later one; raise the version (version_not_newer)`. Other codes are `id_taken` and `id_reserved` (the id belongs to another account), `invalid_package`, `unsigned`, `key_not_linked` (run `notcho keys link`), `too_large` and `rate_limited` (wait and try again).
 
 ## How a user installs it
 

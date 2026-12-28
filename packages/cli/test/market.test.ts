@@ -63,7 +63,7 @@ const login = (fake: World) =>
   settle(fake, loginCommand(fake.ports).run({ project: cwd, projects: [cwd], flags: new Set(), operands: [] }));
 const logout = (fake: World) => logoutCommand(fake.ports).run({ project: cwd, projects: [cwd], flags: new Set(), operands: [] });
 
-const form = (call: HttpCall) => Object.fromEntries(new URLSearchParams(call.body));
+const form = (call: HttpCall) => Object.fromEntries(new URLSearchParams(call.body as string));
 
 describe("the marketplace's address", () => {
   it("is the public one unless NOTCHO_MARKET_URL names another", () => {

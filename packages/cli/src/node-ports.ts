@@ -74,7 +74,12 @@ export function createNodePorts(version: string): Ports {
       }),
     request: async (url, { method, headers, body }) => {
       try {
-        const response = await fetch(url, { method, headers, body: body ?? null, signal: AbortSignal.timeout(REQUEST_MS) });
+        const response = await fetch(url, {
+          method,
+          headers,
+          body: (body ?? null) as BodyInit | null,
+          signal: AbortSignal.timeout(REQUEST_MS),
+        });
         return { status: response.status, body: await response.text() };
       } catch {
         return undefined;

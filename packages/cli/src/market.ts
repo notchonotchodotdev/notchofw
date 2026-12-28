@@ -2,6 +2,7 @@ import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { nativeNotcho } from "./native.ts";
 import type { Ports } from "./ports.ts";
+import { parseObject } from "./project.ts";
 
 /** The marketplace (ADR 0032), unless `NOTCHO_MARKET_URL` names another (a local or staging one). */
 export const MARKET_URL = "https://market.notchonotcho.dev";
@@ -24,39 +25,35 @@ export function opener(platform: NodeJS.Platform, url: string): [string, string[
   return ["xdg-open", [url]];
 }
 
-type Answer = { status: number; json: Record<string, unknown> };
+export type Answer = { status: number; json: Record<string, unknown> };
+/** A request's body: a form, JSON, or bytes of a content type. */
+type Body = { form: Record<string, string> } | { json: unknown } | { bytes: Uint8Array; type: string };
 
-/** POSTs a form or JSON to the API path `path`, with the token if given; the answer, its body parsed ({} when not JSON). */
-async function post(
-  ports: Ports,
-  path: string,
-  body: { form: Record<string, string> } | { json: unknown } | undefined,
-  token?: string,
-): Promise<Answer | { error: string }> {
+/** Sends `method` to the API path `path` with `body` and the token if given; the answer, its body parsed ({} when not JSON). */
+export async function call(ports: Ports, method: string, path: string, body?: Body, token?: string): Promise<Answer | { error: string }> {
   const url = `${marketUrl(ports)}${path}`;
   const headers: Record<string, string> = { "user-agent": `notcho/${ports.version} (${ports.platform})`, accept: "application/json" };
   if (token !== undefined) headers.authorization = `Bearer ${token}`;
-  let text: string | undefined;
+  let sent: string | Uint8Array | undefined;
   if (body !== undefined && "form" in body) {
     headers["content-type"] = "application/x-www-form-urlencoded";
-    text = new URLSearchParams(body.form).toString();
-  } else if (body !== undefined) {
+    sent = new URLSearchParams(body.form).toString();
+  } else if (body !== undefined && "json" in body) {
     headers["content-type"] = "application/json";
-    text = JSON.stringify(body.json);
+    sent = JSON.stringify(body.json);
+  } else if (body !== undefined) {
+    headers["content-type"] = body.type;
+    sent = body.bytes;
   }
-  const answer = await ports.request(url, { method: "POST", headers, body: text });
+  const answer = await ports.request(url, { method, headers, body: sent });
   if (answer === undefined) return { error: `couldn't reach ${marketUrl(ports)}` };
-  let json: unknown;
-  try {
-    json = JSON.parse(answer.body);
-  } catch {
-    json = undefined;
-  }
-  return { status: answer.status, json: typeof json === "object" && json !== null ? (json as Record<string, unknown>) : {} };
+  return { status: answer.status, json: parseObject(answer.body) ?? {} };
 }
 
+const post = (ports: Ports, path: string, body?: Body, token?: string) => call(ports, "POST", path, body, token);
+
 /** Why the API refused: its `{ error: { message } }`, OAuth's `{ error }`, else the status. */
-function refusal(answer: Answer): string {
+export function refusal(answer: Answer): string {
   const error = answer.json.error;
   if (typeof error === "string") return error;
   const message = (error as { message?: unknown } | undefined)?.message;
@@ -69,14 +66,32 @@ const strings = (json: Record<string, unknown>, ...keys: string[]): string[] | u
 };
 
 /** What the native notcho said went wrong, without its `notcho: `. */
-const nativeError = (stderr: string) => stderr.trim().replace("notcho: ", "");
+export const nativeError = (stderr: string) => stderr.trim().replace("notcho: ", "");
 
 /** The stored marketplace token, undefined when there is none, or why it couldn't be read: the native notcho keeps it in the OS keychain. */
-async function storedToken(ports: Ports, native: string): Promise<{ token: string } | { error: string } | undefined> {
+export async function storedToken(ports: Ports, native: string): Promise<{ token: string } | { error: string } | undefined> {
   const shown = await ports.run(native, ["market-token", "show"], ports.cwd);
   if (shown.code === 0) return { token: shown.stdout.trim() };
   if (shown.code === 3) return undefined;
   return { error: nativeError(shown.stderr) || "the marketplace token couldn't be read" };
+}
+
+/** Waits that Ctrl-C cuts short: each resolves true when its time came, false once the user interrupted. */
+export function waits(ports: Ports): (ms: number) => Promise<boolean> {
+  let stopped = false;
+  let wake = () => {};
+  void ports.interrupted().then(() => {
+    stopped = true;
+    wake();
+  });
+  return (ms) =>
+    new Promise<void>((resolve) => {
+      const cancel = ports.after(ms, resolve);
+      wake = () => {
+        cancel();
+        resolve();
+      };
+    }).then(() => !stopped);
 }
 
 /** A command that needs the native notcho, which keeps the token and the key. */
@@ -122,21 +137,9 @@ export function loginCommand(ports: Ports): Command {
         await ports.run(command, args, ports.cwd);
       }
       ports.out("Waiting for you to approve it in the browser (Ctrl-C to stop)…");
-      let stopped = false;
-      let wake = () => {};
-      void ports.interrupted().then(() => {
-        stopped = true;
-        wake();
-      });
+      const wait = waits(ports);
       for (;;) {
-        await new Promise<void>((resolve) => {
-          const cancel = ports.after(interval * 1000, resolve);
-          wake = () => {
-            cancel();
-            resolve();
-          };
-        });
-        if (stopped) return fail("stopped before the code was approved");
+        if (!(await wait(interval * 1000))) return fail("stopped before the code was approved");
         const polled = await post(ports, "/v1/auth/token", {
           form: { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: CLIENT_ID },
         });

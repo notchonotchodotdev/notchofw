@@ -72,10 +72,10 @@ export interface Ports {
   connect(url: string): Promise<Socket | undefined>;
   /** The HTTP status a WebSocket upgrade request to `url` is answered with (101 when it would open; the socket is closed at once), which `connect` hides; undefined when nothing answers HTTP within 2 s. */
   upgradeStatus(url: string): Promise<number | undefined>;
-  /** Sends an HTTP request and reads the whole answer; undefined when none came (offline, refused, or nothing within 30 s). */
+  /** Sends an HTTP request (a text or bytes body) and reads the whole answer; undefined when none came (offline, refused, or nothing within 30 s). */
   request(
     url: string,
-    init: { method: string; headers: Record<string, string>; body?: string | undefined },
+    init: { method: string; headers: Record<string, string>; body?: string | Uint8Array | undefined },
   ): Promise<HttpResponse | undefined>;
   /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */
   after(ms: number, fire: () => void): () => void;

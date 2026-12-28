@@ -10,6 +10,7 @@ import { keysCommand } from "./keys.ts";
 import { loginCommand, logoutCommand } from "./market.ts";
 import { createNodePorts } from "./node-ports.ts";
 import { packCommand } from "./pack.ts";
+import { publishCommand } from "./publish.ts";
 import { withApp } from "./standalone.ts";
 import { testCommand } from "./test.ts";
 import { testHostCommand } from "./test-host.ts";
@@ -30,6 +31,7 @@ process.exitCode = await main(
     loginCommand(ports),
     logoutCommand(ports),
     packCommand(ports),
+    publishCommand(ports),
     testCommand(ports),
     testHostCommand(ports),
     typesCommand(ports),
