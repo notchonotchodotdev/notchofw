@@ -5,7 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use notcho_core::catalog::{Block, CatalogFile, Listing};
-use notcho_core::license::{License, LicenseFile};
+use notcho_core::license::{License, LicenseFile, LicenseRevocation};
 use notcho_core::signature::{Countersignature, SignatureFile};
 use serde::Serialize;
 
@@ -137,4 +137,11 @@ pub trait Signer: Send + Sync {
     /// `license` as a token, signed by the license key (`notcho_core::license::issue`).
     fn license<'a>(&'a self, license: &'a License)
     -> BoxFuture<'a, Result<LicenseFile, PortError>>;
+    /// The revocation of license `license` (its id) for `reason`, signed by the license key
+    /// (`notcho_core::license::revoke_license`).
+    fn revoke_license<'a>(
+        &'a self,
+        license: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<LicenseRevocation, PortError>>;
 }

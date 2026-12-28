@@ -318,6 +318,12 @@ async fn the_key_signer_reads_a_seed_file_and_signs_through_the_core() {
     let token = signer.license(&license).await.unwrap();
     assert_eq!(token, notcho_core::license::issue(&license, &license_key));
     assert_eq!(token.verify(&[license_key.public()]), Ok(license));
+    // So are license revocations (NOT-490).
+    let revoked = signer.revoke_license("lic_1", "refunded").await.unwrap();
+    assert_eq!(
+        revoked,
+        notcho_core::license::revoke_license(&license_key, "lic_1", "refunded")
+    );
 
     std::fs::write(&path, [9; 31]).unwrap();
     let PortError(why) = KeySigner::load(&path, &license_path).err().unwrap();

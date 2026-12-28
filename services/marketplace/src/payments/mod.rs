@@ -4,13 +4,16 @@
 //! signed webhook turns the order into a license (an entitlement), idempotent by the vendor's event
 //! id. A license is activated on up to [`MAX_DEVICES`] device keys, each getting a token signed by
 //! the marketplace's license key (`notcho_core::license::issue`, through the [`Signer`]), and a
-//! device refreshes its tokens with a request its key signed, no account needed. Refunds,
-//! chargebacks and the license revocation list are NOT-490; [`Payments::revoke`] is their seam.
+//! device refreshes its tokens with a request its key signed, no account needed. A refund or a
+//! chargeback revokes the order's license at once, signed by the license key for the revocation
+//! list, and a chargeback holds the account's checkouts until its dispute closes (ADR 0033 §5;
+//! NOT-490).
 
 use std::sync::Arc;
 
 use data_encoding::HEXLOWER;
-use notcho_core::license::{GRACE, Kind, License, LicenseFile, RefreshRequest};
+use notcho_core::catalog::RevocationList;
+use notcho_core::license::{GRACE, Kind, License, LicenseFile, LicenseRevocation, RefreshRequest};
 use notcho_core::signature::PublicKey;
 use notcho_protocol::manifest::{Version, is_semver_range};
 use serde::{Deserialize, Serialize};
@@ -72,6 +75,8 @@ pub enum Error {
     Vendor(String),
     /// A refresh request too far from the server's clock, or with a nonce used before.
     Replayed,
+    /// The account has a chargeback whose dispute is open.
+    Disputed,
 }
 
 impl Error {
@@ -91,6 +96,7 @@ impl Error {
             Self::BadWebhook(_) => "bad_webhook",
             Self::Vendor(_) => "vendor_unavailable",
             Self::Replayed => "replayed",
+            Self::Disputed => "disputed",
         }
     }
 
@@ -116,6 +122,10 @@ impl Error {
             Self::Replayed => {
                 "send a refresh once, with the time within 5 minutes of the server's".to_owned()
             }
+            Self::Disputed => {
+                "a payment of this account is disputed; buy again once the dispute closes"
+                    .to_owned()
+            }
         }
     }
 }
@@ -129,6 +139,12 @@ impl From<accounts::Error> for Error {
 impl From<StoreError> for Error {
     fn from(error: StoreError) -> Self {
         Self::Listing(error.into())
+    }
+}
+
+impl From<listings::Error> for Error {
+    fn from(error: listings::Error) -> Self {
+        Self::Listing(error)
     }
 }
 
@@ -217,6 +233,13 @@ pub struct Checkout {
     pub url: String,
 }
 
+/// When and why a license was revoked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Revoked {
+    pub at: i64,
+    pub reason: String,
+}
+
 /// A license as its account sees it (restoring purchases).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LicenseView {
@@ -229,6 +252,8 @@ pub struct LicenseView {
     pub expires: Option<i64>,
     /// The devices it is activated on, by key.
     pub devices: Vec<Device>,
+    /// Set once it was revoked (a refund or a chargeback).
+    pub revoked: Option<Revoked>,
 }
 
 /// A license a refresh gives no token for, and why: `revoked`, `expired` or `not_activated`.
@@ -373,6 +398,9 @@ impl Payments {
         let account = &principal.account.id;
         let now = self.now();
         let held = self.ports.store.licenses_of(account).await?;
+        if self.ports.store.disputed(account).await? {
+            return Err(Error::Disputed);
+        }
         if held.iter().any(|l| {
             l.listing_id == id
                 && l.kind != Kind::Trial
@@ -397,7 +425,8 @@ impl Payments {
     }
 
     /// Handles the vendor's webhook: a payment makes the order's license, a renewal moves its
-    /// period end, anything else is recorded. An event id handled before is a no-op.
+    /// period end, a refund or a chargeback revokes it (a chargeback also opens a dispute, which
+    /// its closing ends), anything else is recorded. An event id handled before is a no-op.
     pub async fn webhook(&self, headers: &axum::http::HeaderMap, body: &[u8]) -> Result<()> {
         let event = (self.ports.vendor.event(headers, body)).map_err(|e| Error::BadWebhook(e.0))?;
         let store = &self.ports.store;
@@ -429,6 +458,7 @@ impl Payments {
                     period_end: period_end.filter(|_| kind == Kind::Subscription),
                     revoked_at: None,
                     revoke_reason: None,
+                    revoke_signature: None,
                     created_at: self.now(),
                 };
                 // A second payment event for the order (another event id) keeps its license.
@@ -438,6 +468,18 @@ impl Payments {
                 order, period_end, ..
             } => {
                 if !store.renew(order, *period_end).await? {
+                    return Err(Error::UnknownOrder);
+                }
+            }
+            VendorEvent::Refunded { order, .. } | VendorEvent::Chargeback { order, .. } => {
+                let license = self.license_of(order).await?;
+                self.revoke(&license.id, event.kind()).await?;
+                if matches!(event, VendorEvent::Chargeback { .. }) {
+                    store.dispute(order, true).await?;
+                }
+            }
+            VendorEvent::DisputeClosed { order, .. } => {
+                if !store.dispute(order, false).await? {
                     return Err(Error::UnknownOrder);
                 }
             }
@@ -464,6 +506,7 @@ impl Payments {
             period_end: Some(now + i64::from(days) * 86_400),
             revoked_at: None,
             revoke_reason: None,
+            revoke_signature: None,
             created_at: now,
         };
         if !self.ports.store.insert_license(&license).await? {
@@ -472,8 +515,23 @@ impl Payments {
         Ok(self.view(license, vec![]))
     }
 
+    /// `order`'s license; none yet is an unknown order, so the vendor retries.
+    async fn license_of(&self, order: &str) -> Result<Entitlement> {
+        let order = self.ports.store.order(order).await?;
+        let order = order.ok_or(Error::UnknownOrder)?;
+        let held = self.ports.store.licenses_of(&order.account_id).await?;
+        held.into_iter()
+            .find(|l| l.order_id.as_deref() == Some(order.id.as_str()))
+            .ok_or(Error::UnknownOrder)
+    }
+
     fn view(&self, license: Entitlement, devices: Vec<Device>) -> LicenseView {
+        let revoked = license.revoked_at.map(|at| Revoked {
+            at,
+            reason: license.revoke_reason.clone().unwrap_or_default(),
+        });
         LicenseView {
+            revoked,
             expires: expires(&license),
             id: license.id,
             plugin: license.listing_id.clone(),
@@ -484,11 +542,11 @@ impl Payments {
         }
     }
 
-    /// The request's account's licenses that aren't revoked, oldest first: restoring purchases.
+    /// The request's account's licenses, revoked ones too, oldest first: restoring purchases.
     pub async fn licenses(&self, principal: &Principal) -> Result<Vec<LicenseView>> {
         let held = self.ports.store.licenses_of(&principal.account.id).await?;
         let mut views = Vec::with_capacity(held.len());
-        for license in held.into_iter().filter(|l| l.revoked_at.is_none()) {
+        for license in held {
             let devices = self.ports.store.devices(&license.id).await?;
             views.push(self.view(license, devices));
         }
@@ -605,16 +663,34 @@ impl Payments {
         Ok(answer)
     }
 
-    /// Revokes license `id` for `reason` (a refund or a chargeback, NOT-490): it is activated and
-    /// refreshed no more. Revoking it again keeps the first reason.
+    /// Revokes license `id` for `reason` (a refund or a chargeback): it is activated and
+    /// refreshed no more, and its revocation, signed by the license key, goes on the revocation
+    /// list. Revoking it again keeps the first reason and signature.
     pub async fn revoke(&self, id: &str, reason: &str) -> Result<()> {
-        self.ports
-            .store
-            .license(id)
-            .await?
-            .ok_or(accounts::Error::NotFound)?;
-        self.ports.store.revoke(id, reason, self.now()).await?;
+        let store = &self.ports.store;
+        let license = store.license(id).await?.ok_or(accounts::Error::NotFound)?;
+        if license.revoked_at.is_none() {
+            let revocation = self.ports.signer.revoke_license(id, reason).await?;
+            store.revoke(&revocation, self.now()).await?;
+        }
         Ok(())
+    }
+
+    /// The revocation list (ADR 0032 §5, ADR 0033 §5): the version blocks and the revoked
+    /// licenses, by when they were revoked, leaving out those whose tokens have expired anyway.
+    pub async fn revocations(&self) -> Result<RevocationList> {
+        let mut list = self.listings.revocations().await?;
+        let now = self.now();
+        let revoked = self.ports.store.revoked().await?;
+        list.licenses = (revoked.into_iter())
+            .filter(|l| expires(l).is_none_or(|end| now < end))
+            .map(|l| LicenseRevocation {
+                license: l.id,
+                reason: l.revoke_reason.unwrap_or_default(),
+                signature: l.revoke_signature.unwrap_or_default(),
+            })
+            .collect();
+        Ok(list)
     }
 
     /// Deletes the refresh nonces old enough that their requests' time is refused anyway; how

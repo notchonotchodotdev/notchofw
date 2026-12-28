@@ -13,16 +13,20 @@ use notcho_marketplace::accounts::Principal;
 use notcho_marketplace::listings::Decision;
 use notcho_marketplace::ports::Clock;
 use serde_json::{Value, json};
-use support::World;
 use support::api::Api;
 use support::packages::{key, signed};
+use support::payments::Shop;
 use tower::ServiceExt;
 
 const ID: &str = "com.example.focus";
 
-/// An API where ada listed `ID` and 1.0.0 was published; ada's and rex's tokens.
+/// An API with the payment routes, as the service merges them, where ada listed `ID` and 1.0.0
+/// was published; ada's and rex's tokens.
 async fn published() -> (Api, String, String) {
-    let api = Api::of(World::new());
+    let shop = Shop::new();
+    let payments = notcho_marketplace::http::payments::router(shop.payments.clone());
+    let mut api = Api::of(shop.world);
+    api.app = api.app.merge(payments);
     let ada = api.world.publisher_token("ada@example.com", &key(1)).await;
     let body = json!({ "kind": "both", "name": "Focus", "summary": "Keeps you on task" });
     let (status, _) = api

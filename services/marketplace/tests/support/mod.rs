@@ -292,6 +292,17 @@ impl Signer for FakeSigner {
             self.key.license(license).await
         })
     }
+
+    fn revoke_license<'a>(
+        &'a self,
+        license: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<notcho_core::license::LicenseRevocation, PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.key.revoke_license(license, reason).await
+        })
+    }
 }
 
 pub struct World {

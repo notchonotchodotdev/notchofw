@@ -11,7 +11,9 @@ use notcho_core::signature::DeveloperKey;
 use notcho_marketplace::accounts::{Error as AccountError, Principal};
 use notcho_marketplace::community::{Action, Moderation};
 use notcho_marketplace::listings::{self, State};
-use notcho_marketplace::payments::{Activation, Cutover, Error, Model, Period, Price, is_price};
+use notcho_marketplace::payments::{
+    Activation, Cutover, Error, Model, Period, Price, Revoked, is_price,
+};
 use notcho_marketplace::ports::Clock;
 use notcho_marketplace::store::{Account, Token};
 use support::listing_contract::version as record;
@@ -485,10 +487,10 @@ async fn the_webhook_refuses_bad_signatures_and_unknown_orders_and_records_the_r
         shop.payments.webhook(&signed(SECRET), &renewed).await,
         Err(Error::UnknownOrder)
     );
-    // Anything else is recorded and ignored.
-    let refund = event("refunded", "e3", &order, None);
+    // Anything else is recorded and ignored: a cancelled subscription lapses at its period end.
+    let cancelled = event("cancelled", "e3", &order, None);
     shop.payments
-        .webhook(&signed(SECRET), &refund)
+        .webhook(&signed(SECRET), &cancelled)
         .await
         .unwrap();
     assert!(shop.store.seen_event("e3").await.unwrap());
@@ -837,7 +839,7 @@ async fn a_refresh_is_signed_recent_and_used_once() {
 }
 
 #[tokio::test]
-async fn restoring_lists_the_accounts_licenses_that_arent_revoked() {
+async fn restoring_lists_the_accounts_licenses_and_says_which_are_revoked() {
     let shop = Shop::new();
     shop.priced(&Price {
         trial_days: Some(7),
@@ -859,7 +861,8 @@ async fn restoring_lists_the_accounts_licenses_that_arent_revoked() {
         .unwrap();
     let cy = shop.buyer("cy@example.com").await;
     let gone = shop.bought(&cy, Some(now + 30 * DAY)).await;
-    shop.payments.revoke(&gone, "refund").await.unwrap();
+    shop.world.clock.advance(1);
+    shop.payments.revoke(&gone, "refunded").await.unwrap();
     let views = shop.payments.licenses(&bob).await.unwrap();
     assert_eq!(views.len(), 2);
     assert_eq!(views[0], trial);
@@ -869,7 +872,19 @@ async fn restoring_lists_the_accounts_licenses_that_arent_revoked() {
     );
     assert_eq!(views[1].expires, Some(now + 30 * DAY + GRACE as i64));
     assert_eq!(views[1].devices.len(), 2);
-    assert!(shop.payments.licenses(&cy).await.unwrap().is_empty());
+    assert_eq!(
+        (views[0].revoked.as_ref(), views[1].revoked.as_ref()),
+        (None, None)
+    );
+    let cys = shop.payments.licenses(&cy).await.unwrap();
+    let revoked = Revoked {
+        at: now + 2,
+        reason: "refunded".to_owned(),
+    };
+    assert_eq!(
+        (cys.len(), cys[0].id.as_str(), cys[0].revoked.as_ref()),
+        (1, gone.as_str(), Some(&revoked))
+    );
     assert_eq!(
         shop.payments.revoke("lic_none", "refund").await,
         Err(account(AccountError::NotFound))
@@ -890,6 +905,7 @@ fn each_error_has_a_stable_code_and_message() {
         (Error::BadWebhook("x".to_owned()), "bad_webhook"),
         (Error::Vendor("x".to_owned()), "vendor_unavailable"),
         (Error::Replayed, "replayed"),
+        (Error::Disputed, "disputed"),
         (account(AccountError::NotFound), "not_found"),
     ];
     for (error, code) in all {
@@ -1142,4 +1158,212 @@ async fn a_failing_database_is_an_internal_error() {
         internal
     );
     assert_eq!(p.clean_up().await.map(|_| "").map_err(code), internal);
+    assert_eq!(p.revocations().await.map(|_| "").map_err(code), internal);
+}
+
+// Refunds and revoked licenses (NOT-490; ADR 0033 §5, Decisions 8).
+
+/// The vendor's `kind` event `id` for `order`.
+async fn hook(shop: &Shop, kind: &str, id: &str, order: &str) -> Result<(), Error> {
+    let body = event(kind, id, order, None);
+    shop.payments.webhook(&signed(SECRET), &body).await
+}
+
+/// bob's order of `ID` and its license, bought and activated on device 1.
+async fn bought(shop: &Shop, period_end: Option<i64>) -> (Principal, String, String) {
+    let bob = shop.buyer("bob@example.com").await;
+    let license = shop.bought(&bob, period_end).await;
+    shop.payments
+        .activate(&bob, &activation(&license, 1))
+        .await
+        .unwrap();
+    let order = shop.store.license(&license).await.unwrap().unwrap();
+    (bob, order.order_id.unwrap(), license)
+}
+
+#[tokio::test]
+async fn a_refund_revokes_the_license_at_once_and_signs_its_revocation() {
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let (bob, order, license) = bought(&shop, None).await;
+    assert!(
+        shop.payments
+            .revocations()
+            .await
+            .unwrap()
+            .licenses
+            .is_empty()
+    );
+    shop.world.clock.advance(5);
+    // A partial refund is a refund (ADR 0033, Decisions 8): it revokes too.
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    let kept = shop.store.license(&license).await.unwrap().unwrap();
+    let at = shop.world.clock.now();
+    assert_eq!(
+        (kept.revoked_at, kept.revoke_reason.as_deref()),
+        (Some(at), Some("refunded"))
+    );
+    // On the revocation list, signed by the license key, beside the blocks.
+    let list = shop.payments.revocations().await.unwrap();
+    assert_eq!(list.v, 1);
+    assert_eq!(list.licenses.len(), 1);
+    let entry = &list.licenses[0];
+    assert_eq!(
+        (entry.license.as_str(), entry.reason.as_str()),
+        (license.as_str(), "refunded")
+    );
+    assert!(entry.verify_by(&shop.world.signer.license_key()));
+    assert!(!entry.verify_by(&shop.world.signer.public()));
+    // Its activations are refused and its device's refresh says why.
+    assert_eq!(
+        shop.payments.activate(&bob, &activation(&license, 2)).await,
+        Err(Error::Ended)
+    );
+    let key = DeveloperKey::from_seed([1; 32]);
+    let now = shop.world.clock.now() as u64;
+    let request = refresh_request(&key, std::slice::from_ref(&license), "n1", now);
+    let answer = shop.payments.refresh(&request).await.unwrap();
+    assert!(answer.tokens.is_empty());
+    assert_eq!(answer.ended[0].reason, "revoked");
+    // The buyer sees it revoked, and may buy again.
+    let views = shop.payments.licenses(&bob).await.unwrap();
+    assert_eq!(views[0].revoked.as_ref().unwrap().reason, "refunded");
+    shop.payments.checkout(&bob, ID, IP).await.unwrap();
+}
+
+#[tokio::test]
+async fn refund_webhooks_are_idempotent() {
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let (_, order, license) = bought(&shop, None).await;
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    let first = shop.payments.revocations().await.unwrap();
+    shop.world.clock.advance(5);
+    // The same event again, and a second refund of the order, change nothing.
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    hook(&shop, "refunded", "r2", &order).await.unwrap();
+    hook(&shop, "chargeback", "c1", &order).await.unwrap();
+    assert_eq!(shop.payments.revocations().await.unwrap(), first);
+    let kept = shop.store.license(&license).await.unwrap().unwrap();
+    assert_eq!(kept.revoke_reason.as_deref(), Some("refunded"));
+    assert!(shop.store.seen_event("r2").await.unwrap());
+    // Revoking by hand keeps the first reason and signature too.
+    shop.payments.revoke(&license, "other").await.unwrap();
+    assert_eq!(shop.payments.revocations().await.unwrap(), first);
+}
+
+#[tokio::test]
+async fn a_refund_before_its_payment_waits_for_the_vendors_retry() {
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let order = shop.payments.checkout(&bob, ID, IP).await.unwrap().order;
+    for kind in ["refunded", "chargeback"] {
+        assert_eq!(
+            hook(&shop, kind, "r1", &order).await,
+            Err(Error::UnknownOrder)
+        );
+    }
+    for kind in ["refunded", "chargeback", "dispute_closed"] {
+        assert_eq!(
+            hook(&shop, kind, "r9", "ord_none").await,
+            Err(Error::UnknownOrder)
+        );
+    }
+    assert!(!shop.store.seen_event("r1").await.unwrap());
+    hook(&shop, "paid", "p1", &order).await.unwrap();
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    let held = shop.store.licenses_of(&bob.account.id).await.unwrap();
+    assert_eq!(held[0].revoke_reason.as_deref(), Some("refunded"));
+}
+
+#[tokio::test]
+async fn a_failing_signer_leaves_the_refund_for_the_retry() {
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let (_, order, license) = bought(&shop, None).await;
+    shop.world.signer.down.store(true, Ordering::SeqCst);
+    let Err(error) = hook(&shop, "refunded", "r1", &order).await else {
+        panic!("signed without the signer");
+    };
+    assert_eq!(error.code(), "upstream");
+    assert!(!shop.store.seen_event("r1").await.unwrap());
+    let kept = shop.store.license(&license).await.unwrap().unwrap();
+    assert_eq!(kept.revoked_at, None);
+    shop.world.signer.down.store(false, Ordering::SeqCst);
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    assert_eq!(shop.payments.revocations().await.unwrap().licenses.len(), 1);
+}
+
+#[tokio::test]
+async fn a_chargeback_revokes_and_holds_checkout_until_the_dispute_closes() {
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let (bob, order, license) = bought(&shop, None).await;
+    hook(&shop, "chargeback", "c1", &order).await.unwrap();
+    let list = shop.payments.revocations().await.unwrap();
+    assert_eq!(
+        (
+            list.licenses[0].license.as_str(),
+            list.licenses[0].reason.as_str()
+        ),
+        (license.as_str(), "chargeback")
+    );
+    assert_eq!(
+        shop.payments.checkout(&bob, ID, IP).await,
+        Err(Error::Disputed)
+    );
+    // Another account isn't held.
+    let cy = shop.buyer("cy@example.com").await;
+    shop.payments.checkout(&cy, ID, IP).await.unwrap();
+    hook(&shop, "dispute_closed", "d1", &order).await.unwrap();
+    shop.payments.checkout(&bob, ID, IP).await.unwrap();
+    // The license stays revoked.
+    assert_eq!(shop.payments.revocations().await.unwrap(), list);
+}
+
+#[tokio::test]
+async fn the_list_drops_revocations_once_their_licenses_would_have_expired() {
+    let shop = Shop::new();
+    let ada = shop
+        .priced(&Price {
+            trial_days: Some(7),
+            ..one_time(499)
+        })
+        .await;
+    let cy = shop.buyer("cy@example.com").await;
+    let purchase = shop.bought(&cy, None).await;
+    let monthly = Price {
+        trial_days: Some(7),
+        ..subscription(299)
+    };
+    shop.payments.set_price(&ada, ID, &monthly).await.unwrap();
+    let start = shop.world.clock.now();
+    let (bob, order, subscribed) = bought(&shop, Some(start + 30 * DAY)).await;
+    let trial = shop.payments.trial(&bob, ID).await.unwrap().id;
+    shop.payments.revoke(&purchase, "refunded").await.unwrap();
+    shop.world.clock.advance(1);
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    shop.world.clock.advance(1);
+    shop.payments.revoke(&trial, "refunded").await.unwrap();
+    let ids = || async {
+        let list = shop.payments.revocations().await.unwrap();
+        list.licenses
+            .into_iter()
+            .map(|l| l.license)
+            .collect::<Vec<_>>()
+    };
+    let all = [purchase.clone(), subscribed.clone(), trial.clone()];
+    assert_eq!(ids().await, all);
+    // The trial ends 7 days after it began: its entry goes then.
+    shop.world.clock.advance(7 * DAY - 3);
+    assert_eq!(ids().await, all);
+    shop.world.clock.advance(1);
+    assert_eq!(ids().await, [purchase.clone(), subscribed.clone()]);
+    // The subscription's tokens end with its grace; a purchase's never do.
+    let end = start + 30 * DAY + GRACE as i64;
+    shop.world.clock.advance(end - 1 - shop.world.clock.now());
+    assert_eq!(ids().await.len(), 2);
+    shop.world.clock.advance(1);
+    assert_eq!(ids().await, [purchase]);
 }

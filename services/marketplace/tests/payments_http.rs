@@ -246,3 +246,54 @@ async fn the_owner_deactivates_a_device_and_cant_buy_their_own_listing() {
     );
     let _ = shop;
 }
+
+#[tokio::test]
+async fn a_refund_and_a_chargeback_reach_the_revocation_list_and_the_buyer() {
+    let (api, shop, ada, bob) = till().await;
+    let price = format!("/v1/listings/{ID}/price");
+    let paid = json!({ "model": "one-time", "cents": 199 });
+    api.json(Method::PUT, &price, &ada, &paid).await;
+    let listing = json!({ "listing": ID });
+    let buy = || async {
+        let (_, made) = api
+            .json(Method::POST, "/v1/purchases", &bob, &listing)
+            .await;
+        made["order"].as_str().unwrap().to_owned()
+    };
+    let order = buy().await;
+    webhook(&api.app, SECRET, event("paid", "p1", &order, None)).await;
+    let (status, _) = webhook(&api.app, SECRET, event("refunded", "r1", &order, None)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, list) = api.get("/v1/revocations").await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = api
+        .call(Method::GET, "/v1/licenses", Some(&bob), Body::empty())
+        .await;
+    let held = &body["licenses"][0];
+    assert_eq!(list["licenses"][0]["license"], held["id"]);
+    assert_eq!(list["licenses"][0]["reason"], "refunded");
+    let at = notcho_marketplace::ports::Clock::now(shop.world.clock.as_ref());
+    assert_eq!(held["revoked"], json!({ "at": at, "reason": "refunded" }));
+
+    // A chargeback holds the account's checkouts until its dispute closes.
+    let order = buy().await;
+    webhook(&api.app, SECRET, event("paid", "p2", &order, None)).await;
+    webhook(&api.app, SECRET, event("chargeback", "c1", &order, None)).await;
+    let (status, body) = api
+        .json(Method::POST, "/v1/purchases", &bob, &listing)
+        .await;
+    assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "disputed"));
+    let (_, list) = api.get("/v1/revocations").await;
+    assert_eq!(list["licenses"][1]["reason"], "chargeback");
+    webhook(
+        &api.app,
+        SECRET,
+        event("dispute_closed", "d1", &order, None),
+    )
+    .await;
+    let (status, _) = api
+        .json(Method::POST, "/v1/purchases", &bob, &listing)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+}

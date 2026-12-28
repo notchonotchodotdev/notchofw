@@ -2,7 +2,7 @@
 //! activations, the vendor's events and refresh nonces, beside the listing data. The Postgres store
 //! and the tests' in-memory fake pass the same contract (`tests/support/payment_contract.rs`).
 
-use notcho_core::license::Kind;
+use notcho_core::license::{Kind, LicenseRevocation};
 use serde::{Deserialize, Serialize};
 
 use crate::community::CommunityStore;
@@ -137,6 +137,8 @@ pub struct Entitlement {
     pub period_end: Option<i64>,
     pub revoked_at: Option<i64>,
     pub revoke_reason: Option<String>,
+    /// The revocation's signature by the license key, for the revocation list.
+    pub revoke_signature: Option<String>,
     pub created_at: i64,
 }
 
@@ -189,13 +191,19 @@ pub trait PaymentStore: CommunityStore {
     /// Moves the period end of `order`'s license to `period_end`, never back; whether the order
     /// has a license.
     fn renew<'a>(&'a self, order: &'a str, period_end: i64) -> BoxFuture<'a, StoreResult<bool>>;
-    /// Revokes license `id` for `reason` unless it is revoked; whether it did.
+    /// Revokes the license `revocation` names, keeping its reason and signature, unless it is
+    /// revoked; whether it did.
     fn revoke<'a>(
         &'a self,
-        id: &'a str,
-        reason: &'a str,
+        revocation: &'a LicenseRevocation,
         at: i64,
     ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// The revoked licenses, by when they were revoked, then by id.
+    fn revoked(&self) -> BoxFuture<'_, StoreResult<Vec<Entitlement>>>;
+    /// Opens (`open`) or closes the dispute of a chargeback on `order`; whether the order exists.
+    fn dispute<'a>(&'a self, order: &'a str, open: bool) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Whether one of `account`'s orders has an open dispute.
+    fn disputed<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<bool>>;
 
     /// Activates `device` on `license` unless it has `limit` other devices; whether the device is
     /// activated on it. Atomic: concurrent activations never pass the limit together.

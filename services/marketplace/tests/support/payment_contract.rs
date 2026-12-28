@@ -5,7 +5,7 @@ use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::Poll;
 
-use notcho_core::license::Kind;
+use notcho_core::license::{Kind, LicenseRevocation};
 use notcho_marketplace::listings::Kind as ListingKind;
 use notcho_marketplace::payments::{
     Cutover, Device, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str,
@@ -26,6 +26,7 @@ pub fn license(id: &str, account: &str, order: Option<&str>, kind: Kind) -> Enti
         period_end: None,
         revoked_at: None,
         revoke_reason: None,
+        revoke_signature: None,
         created_at: 10,
     }
 }
@@ -186,15 +187,59 @@ async fn orders_and_licenses(store: &dyn PaymentStore) {
     assert_eq!(renewed.period_end, Some(200));
     assert!(!store.renew("o9", 300).await.unwrap());
 
-    // Revoking once keeps the first reason and time.
-    assert!(store.revoke("l3", "refund", 30).await.unwrap());
-    assert!(!store.revoke("l3", "chargeback", 40).await.unwrap());
-    assert!(!store.revoke("l9", "refund", 40).await.unwrap());
+    // Revoking once keeps the first reason, signature and time.
+    assert!(store.revoked().await.unwrap().is_empty());
+    let revocation = |id: &str, reason: &str| LicenseRevocation {
+        license: id.to_owned(),
+        reason: reason.to_owned(),
+        signature: format!("sig-{reason}"),
+    };
+    assert!(store.revoke(&revocation("l3", "refund"), 30).await.unwrap());
+    assert!(
+        !store
+            .revoke(&revocation("l3", "chargeback"), 40)
+            .await
+            .unwrap()
+    );
+    assert!(!store.revoke(&revocation("l9", "refund"), 40).await.unwrap());
     let revoked = store.license("l3").await.unwrap().unwrap();
     assert_eq!(
-        (revoked.revoked_at, revoked.revoke_reason.as_deref()),
-        (Some(30), Some("refund"))
+        (
+            revoked.revoked_at,
+            revoked.revoke_reason.as_deref(),
+            revoked.revoke_signature.as_deref()
+        ),
+        (Some(30), Some("refund"), Some("sig-refund"))
     );
+    // The revoked licenses, by when they were revoked, then by id.
+    assert!(
+        store
+            .revoke(&revocation("l1", "chargeback"), 20)
+            .await
+            .unwrap()
+    );
+    assert!(store.revoke(&revocation("l0", "refund"), 30).await.unwrap());
+    let ids: Vec<String> = store
+        .revoked()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|l| l.id)
+        .collect();
+    assert_eq!(ids, ["l1", "l0", "l3"]);
+
+    // A chargeback's dispute holds the order's account until it closes.
+    assert!(!store.disputed("p2").await.unwrap());
+    assert!(store.dispute("o1", true).await.unwrap());
+    assert!(store.dispute("o1", true).await.unwrap());
+    assert!(!store.dispute("o9", true).await.unwrap());
+    assert!(store.disputed("p2").await.unwrap());
+    assert!(!store.disputed("p3").await.unwrap());
+    assert!(store.dispute("o2", true).await.unwrap());
+    assert!(store.dispute("o1", false).await.unwrap());
+    assert!(store.disputed("p2").await.unwrap());
+    assert!(store.dispute("o2", false).await.unwrap());
+    assert!(!store.disputed("p2").await.unwrap());
 
     for kind in [Kind::Purchase, Kind::Subscription, Kind::Trial] {
         assert_eq!(parse_kind(kind_str(kind)), Some(kind));

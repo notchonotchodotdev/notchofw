@@ -1,5 +1,6 @@
 //! The payment routes (NOT-487; ADR 0033 §2 to §4): prices, checkout, the vendor's webhook,
-//! trials, activation, deactivation, refresh and restoring purchases. Each reads its input, calls [`Payments`]
+//! trials, activation, deactivation, refresh, restoring purchases and the revocation list with the
+//! revoked licenses (NOT-490). Each reads its input, calls [`Payments`]
 //! and writes its answer.
 
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use notcho_core::license::RefreshRequest;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Auth, Body, ClientIp, failure};
+use super::{Auth, Body, ClientIp, cached, failure};
 use crate::accounts::Error;
 use crate::payments::{self, Activation, Payments, Price};
 
@@ -33,6 +34,7 @@ pub fn router(payments: Arc<Payments>) -> Router {
         .route("/v1/licenses/activate", post(activate))
         .route("/v1/licenses/refresh", post(refresh))
         .route("/v1/licenses/{id}/devices/{device}", delete(deactivate))
+        .route("/v1/revocations", get(revocations))
         .with_state(payments)
 }
 
@@ -47,7 +49,8 @@ impl IntoResponse for payments::Error {
             | Self::NoTrial
             | Self::TrialUsed
             | Self::DeviceLimit
-            | Self::Ended => StatusCode::CONFLICT,
+            | Self::Ended
+            | Self::Disputed => StatusCode::CONFLICT,
             Self::UnknownOrder => StatusCode::NOT_FOUND,
             Self::BadWebhook(_) | Self::Replayed => StatusCode::BAD_REQUEST,
             Self::Vendor(_) => StatusCode::BAD_GATEWAY,
@@ -141,4 +144,10 @@ async fn deactivate(
 ) -> Result<StatusCode, payments::Error> {
     till.deactivate(&principal, &id, &device).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn revocations(State(till): Till) -> Result<Response, payments::Error> {
+    let list = till.revocations().await?;
+    let body = serde_json::to_string(&list).expect("a revocation list serializes");
+    Ok(cached(body, "application/json"))
 }

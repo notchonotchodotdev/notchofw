@@ -24,8 +24,16 @@ pub enum VendorEvent {
         order: String,
         period_end: i64,
     },
-    /// Anything else, by its vendor's name, recorded and ignored (refunds and chargebacks are
-    /// NOT-490).
+    /// `order` was refunded, in full or in part: either revokes its license at once (ADR 0033,
+    /// Decisions 8).
+    Refunded { id: String, order: String },
+    /// `order`'s payment was charged back: its license is revoked, and its account can't buy
+    /// until the dispute closes (ADR 0033 §5).
+    Chargeback { id: String, order: String },
+    /// The dispute of `order`'s chargeback closed, whichever way.
+    DisputeClosed { id: String, order: String },
+    /// Anything else, by its vendor's name, recorded and ignored (a cancelled subscription lapses
+    /// at its period end).
     Other { id: String, kind: String },
 }
 
@@ -33,7 +41,12 @@ impl VendorEvent {
     #[must_use]
     pub fn id(&self) -> &str {
         match self {
-            Self::Paid { id, .. } | Self::Renewed { id, .. } | Self::Other { id, .. } => id,
+            Self::Paid { id, .. }
+            | Self::Renewed { id, .. }
+            | Self::Refunded { id, .. }
+            | Self::Chargeback { id, .. }
+            | Self::DisputeClosed { id, .. }
+            | Self::Other { id, .. } => id,
         }
     }
 
@@ -42,6 +55,9 @@ impl VendorEvent {
         match self {
             Self::Paid { .. } => "paid",
             Self::Renewed { .. } => "renewed",
+            Self::Refunded { .. } => "refunded",
+            Self::Chargeback { .. } => "chargeback",
+            Self::DisputeClosed { .. } => "dispute_closed",
             Self::Other { kind, .. } => kind,
         }
     }

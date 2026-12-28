@@ -511,7 +511,6 @@ pub fn api(community: Arc<Community>) -> Router {
         .route("/v1/review/{id}/{version}", get(review).post(decide))
         .route("/v1/review/{id}/{version}/{os}", post(decide_build))
         .route("/v1/catalog", get(catalog))
-        .route("/v1/revocations", get(revocations))
         .route("/v1/listings/{id}/blocks", post(block))
         .route(
             "/v1/listings/{id}/feed",
@@ -685,12 +684,6 @@ fn cached(body: impl Into<axum::body::Body>, kind: &'static str) -> Response {
 
 async fn catalog(State(shop): Shop) -> Result<Response, listings::Error> {
     Ok(cached(shop.catalog().await?.to_json(), "application/json"))
-}
-
-async fn revocations(State(shop): Shop) -> Result<Response, listings::Error> {
-    let list = shop.revocations().await?;
-    let body = serde_json::to_string(&list).expect("a revocation list serializes");
-    Ok(cached(body, "application/json"))
 }
 
 async fn block(

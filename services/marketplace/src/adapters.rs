@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use notcho_core::catalog::{self, Block, CatalogFile};
-use notcho_core::license::{self, License, LicenseFile};
+use notcho_core::license::{self, License, LicenseFile, LicenseRevocation};
 use notcho_core::signature::{self, Countersignature, DeveloperKey, SignatureFile};
 
 use crate::payments::{Order, PaymentVendor, VendorEvent};
@@ -423,6 +423,15 @@ impl Signer for KeySigner {
         license: &'a License,
     ) -> BoxFuture<'a, Result<LicenseFile, PortError>> {
         Box::pin(std::future::ready(Ok(license::issue(license, &self.1))))
+    }
+
+    fn revoke_license<'a>(
+        &'a self,
+        license: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<LicenseRevocation, PortError>> {
+        let revocation = license::revoke_license(&self.1, license, reason);
+        Box::pin(std::future::ready(Ok(revocation)))
     }
 }
 

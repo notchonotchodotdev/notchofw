@@ -2,6 +2,7 @@
 //! events and refresh nonces (NOT-487). Only SQL and row mapping; the rules are in
 //! [`crate::payments`].
 
+use notcho_core::license::LicenseRevocation;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
@@ -61,6 +62,7 @@ fn license(row: &PgRow) -> Result<Entitlement, sqlx::Error> {
         period_end: row.try_get("period_end")?,
         revoked_at: row.try_get("revoked_at")?,
         revoke_reason: row.try_get("revoke_reason")?,
+        revoke_signature: row.try_get("revoke_signature")?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -149,7 +151,8 @@ impl PaymentStore for PgStore {
         Box::pin(self.changed(
             sqlx::query(
                 "INSERT INTO licenses (id, account_id, listing_id, order_id, kind, versions, period_end, \
-                 revoked_at, revoke_reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+                 revoked_at, revoke_reason, revoke_signature, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
                  ON CONFLICT DO NOTHING",
             )
             .bind(&l.id)
@@ -161,6 +164,7 @@ impl PaymentStore for PgStore {
             .bind(l.period_end)
             .bind(l.revoked_at)
             .bind(&l.revoke_reason)
+            .bind(&l.revoke_signature)
             .bind(l.created_at),
         ))
     }
@@ -194,20 +198,52 @@ impl PaymentStore for PgStore {
         )
     }
 
-    fn revoke<'a>(
-        &'a self,
-        id: &'a str,
-        reason: &'a str,
-        at: i64,
-    ) -> BoxFuture<'a, StoreResult<bool>> {
+    fn revoke<'a>(&'a self, r: &'a LicenseRevocation, at: i64) -> BoxFuture<'a, StoreResult<bool>> {
         Box::pin(self.changed(
             sqlx::query(
-                "UPDATE licenses SET revoked_at = $3, revoke_reason = $2 WHERE id = $1 AND revoked_at IS NULL",
+                "UPDATE licenses SET revoked_at = $3, revoke_reason = $2, revoke_signature = $4 \
+                 WHERE id = $1 AND revoked_at IS NULL",
             )
-            .bind(id)
-            .bind(reason)
-            .bind(at),
+            .bind(&r.license)
+            .bind(&r.reason)
+            .bind(at)
+            .bind(&r.signature),
         ))
+    }
+
+    fn revoked(&self) -> BoxFuture<'_, StoreResult<Vec<Entitlement>>> {
+        Box::pin(self.rows(
+            sqlx::query(
+                "SELECT * FROM licenses WHERE revoked_at IS NOT NULL \
+                 ORDER BY revoked_at, id COLLATE \"C\"",
+            ),
+            license,
+        ))
+    }
+
+    fn dispute<'a>(&'a self, order: &'a str, open: bool) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query("UPDATE orders SET disputed = $2 WHERE id = $1")
+                    .bind(order)
+                    .bind(open),
+            ),
+        )
+    }
+
+    fn disputed<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(async move {
+            let found = self
+                .row(
+                    sqlx::query(
+                        "SELECT 1 AS one FROM orders WHERE account_id = $1 AND disputed LIMIT 1",
+                    )
+                    .bind(account),
+                    |row| row.try_get::<i32, _>("one"),
+                )
+                .await?;
+            Ok(found.is_some())
+        })
     }
 
     fn activate<'a>(

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::http::HeaderMap;
+use notcho_core::license::LicenseRevocation;
 use notcho_core::signature::DeveloperKey;
 use notcho_marketplace::accounts::Principal;
 use notcho_marketplace::community::CommunityStore;
@@ -30,6 +31,8 @@ pub struct PaymentData {
     /// License id and device, in activation order.
     activations: Vec<(String, Device)>,
     events: Vec<String>,
+    /// Orders with an open dispute.
+    disputed: Vec<String>,
     nonces: Vec<(String, String, i64)>,
 }
 
@@ -141,21 +144,48 @@ impl PaymentStore for MemoryStore {
 
     fn revoke<'a>(
         &'a self,
-        id: &'a str,
-        reason: &'a str,
+        revocation: &'a LicenseRevocation,
         at: i64,
     ) -> BoxFuture<'a, StoreResult<bool>> {
         let mut data = self.pay();
         let found = data
             .licenses
             .iter_mut()
-            .find(|l| l.id == id && l.revoked_at.is_none());
+            .find(|l| l.id == revocation.license && l.revoked_at.is_none());
         let done = found.is_some();
         if let Some(license) = found {
             license.revoked_at = Some(at);
-            license.revoke_reason = Some(reason.to_owned());
+            license.revoke_reason = Some(revocation.reason.clone());
+            license.revoke_signature = Some(revocation.signature.clone());
         }
         ready(Ok(done))
+    }
+
+    fn revoked(&self) -> BoxFuture<'_, StoreResult<Vec<Entitlement>>> {
+        let data = self.pay();
+        let mut revoked: Vec<Entitlement> = (data.licenses.iter())
+            .filter(|l| l.revoked_at.is_some())
+            .cloned()
+            .collect();
+        revoked.sort_by(|a, b| (a.revoked_at, &a.id).cmp(&(b.revoked_at, &b.id)));
+        ready(Ok(revoked))
+    }
+
+    fn dispute<'a>(&'a self, order: &'a str, open: bool) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let found = data.orders.iter().any(|o| o.id == order);
+        data.disputed.retain(|o| o != order);
+        if found && open {
+            data.disputed.push(order.to_owned());
+        }
+        ready(Ok(found))
+    }
+
+    fn disputed<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        let data = self.pay();
+        ready(Ok(data.orders.iter().any(|o| {
+            o.account_id == account && data.disputed.contains(&o.id)
+        })))
     }
 
     fn activate<'a>(
@@ -303,7 +333,16 @@ impl PaymentStore for BrokenStore {
     fn renew<'a>(&'a self, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
         down()
     }
-    fn revoke<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
+    fn revoke<'a>(&'a self, _: &'a LicenseRevocation, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn revoked(&self) -> BoxFuture<'_, StoreResult<Vec<Entitlement>>> {
+        down()
+    }
+    fn dispute<'a>(&'a self, _: &'a str, _: bool) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn disputed<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
         down()
     }
     fn activate<'a>(
@@ -390,6 +429,18 @@ impl PaymentVendor for FakeVendor {
                 id: raw.id,
                 order: raw.order,
                 period_end,
+            },
+            ("refunded", _) => VendorEvent::Refunded {
+                id: raw.id,
+                order: raw.order,
+            },
+            ("chargeback", _) => VendorEvent::Chargeback {
+                id: raw.id,
+                order: raw.order,
+            },
+            ("dispute_closed", _) => VendorEvent::DisputeClosed {
+                id: raw.id,
+                order: raw.order,
             },
             (kind, _) => VendorEvent::Other {
                 id: raw.id,
