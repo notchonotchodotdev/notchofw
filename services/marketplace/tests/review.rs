@@ -621,7 +621,7 @@ fn build_report(view: &VersionView) -> Value {
 #[tokio::test]
 async fn a_build_that_bundles_the_uploaded_package_goes_to_review() {
     let (world, ada, _) = listed().await;
-    with_build(&world, &ada, &[]).await;
+    let package = with_build(&world, &ada, &[]).await;
     assert_eq!(world.listings.run_checks().await.unwrap(), 2);
     let view = mine(&world, &ada, "1.0.0").await;
     assert_eq!(build_view(&view).state, State::InReview);
@@ -630,9 +630,13 @@ async fn a_build_that_bundles_the_uploaded_package_goes_to_review() {
         outcomes(&report),
         pairs(&[("size", "pass"), ("bundle", "pass"), ("malware", "pass")])
     );
+    // By the hash of the package uploaded for its version.
     assert_eq!(
         detail(&report, "bundle"),
-        "bundles the uploaded com.example.focus-1.0.0.notchoplugin"
+        format!(
+            "bundles com.example.focus-1.0.0.notchoplugin, {}",
+            hash(&package)
+        )
     );
     assert_eq!(report.get("diff"), None);
     let log = world.store.log(ID, "1.0.0").await.unwrap();
@@ -644,14 +648,17 @@ async fn a_build_bundling_another_package_is_rejected() {
     let (world, ada, _) = listed().await;
     let other = signed_code(&manifest(ID, "1.0.0"), "other", &key(1), vec![]);
     let bundled = "Focus/Plugins/com.example.focus-1.0.0.notchoplugin";
-    with_build(&world, &ada, &[(bundled, &other), ("Focus/notcho", b"x")]).await;
+    let package = with_build(&world, &ada, &[(bundled, &other), ("Focus/notcho", b"x")]).await;
     world.listings.run_checks().await.unwrap();
     let view = mine(&world, &ada, "1.0.0").await;
     let build = build_view(&view);
     assert_eq!(build.state, State::Rejected);
-    let why = "automated checks failed: bundle: com.example.focus-1.0.0.notchoplugin isn't the \
-               package uploaded for 1.0.0";
-    assert_eq!(build.review.as_ref().unwrap().reason.as_deref(), Some(why));
+    let why = format!(
+        "automated checks failed: bundle: com.example.focus-1.0.0.notchoplugin isn't {}, the \
+         package of 1.0.0",
+        hash(&package)
+    );
+    assert_eq!(build.review.as_ref().unwrap().reason, Some(why));
     // The version itself is fine.
     assert_eq!(view.state, State::InReview);
 }

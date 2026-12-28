@@ -78,13 +78,23 @@ Each version moves through these states: `uploaded → checking → rejected | q
 
 **Built (NOT-479, 2026-12-27).** Steps 2 and 3 are in `services/marketplace` (spec §5.5), with these deviations from the plan above:
 
-- The states are `pending` (uploaded, not yet checked; there is no separate draft, commit or `checking`), `in_review` (`queued` and `in review` are one: every version goes to a reviewer, Decisions 5), `rejected`, `approved` and `published`; `countersigned` comes with step 4. A version's package and each of its builds are reviewed and logged on their own, and a build is approved only after its version.
+- The states are `pending` (uploaded, not yet checked; there is no separate draft, commit or `checking`), `in_review` (`queued` and `in review` are one: every version goes to a reviewer, Decisions 5), `rejected`, `approved` and `published`; there is no separate `countersigned` (NOT-480, below). A version's package and each of its builds are reviewed and logged on their own, and a build is approved only after its version.
 - The worker is a function the service runs every minute over the store's `pending` rows, not a separate queue. The id, the version and the linked key are checked at upload, as before; the worker checks again that the package reads and its signature verifies.
 - The static scan's rule list (version 1) is `eval`, `Function`, addresses on hosts `network.hosts` doesn't declare, many escapes, long base64 runs and scripts over 1 MiB; there are no known-bad hashes yet.
 - The malware scan (ClamAV's `clamscan`) runs on packages too. A scan that can't run warns rather than holding the upload, since a reviewer sees every version.
-- For an app build, the bundled package must be the one uploaded for its version (until step 4, which changes it to the countersigned package), and only a zip is looked into; a disk image is left to the reviewer. The code signature, notarization and the bundle id and version against the manifest's `app` aren't checked yet.
+- For an app build, the bundled package must be its version's package by hash (the uploaded one, or once the version is published the countersigned one, NOT-480), and only a zip is looked into; a disk image is left to the reviewer. The code signature, notarization and the bundle id and version against the manifest's `app` aren't checked yet.
 - The reviewer's diff is the permissions and network hosts against the last approved version; the pretty-printed source diff of `index.js` isn't built.
 - Reviewers are an account flag only an admin sets, in the database.
+
+**Built (NOT-480, 2026-12-28).** Steps 4 and 5, §3's public paths, §5 and §9's third level are in `services/marketplace` (spec §5.5), with these decisions:
+
+- There is no `countersigned` state: one store change countersigns-and-publishes, setting the version's `sha256`, `size` and path to the countersigned package's (the log row, actor `signer`, keeps the uploaded hash). The worker is a function the service runs every minute after the checks.
+- The marketplace key is a `Signer` port. Until the KMS adapter exists, it reads a 32-byte seed from a file (`MARKET_SIGNING_KEY`), a shortcut marked in the code.
+- A build approved before its version was published bundles the uploaded package, so it is rejected once the version is countersigned (the bundle check runs again at publishing, by hash). Developers follow the order below: publish the plugin, then build the app with the countersigned package.
+- The service serves `p/…` and `a/…` from the blob store until R2's CDN does; a published version's and build's views carry the `url`.
+- The catalog is signed on each request with `expires` 7 days ahead (so "re-signed daily" holds), cached 5 minutes, one channel (Decisions 6). It lists plugin and both-kind listings only, without the extra fields (name, kind) the core passes through.
+- Blocks are `POST /v1/listings/{id}/blocks`, by one reviewer (no second-person confirmation, no appeal and no unblock yet), kept append-only. `GET /v1/revocations` has the blocks; key and license revocations come with the features that make them.
+- Feeds are `PUT` and `GET /v1/listings/{id}/feed`, kept in Postgres rather than at `f/<id>.json`, since the blob store's paths are write-once. A feed must pass the host's own check (`FeedFile::verify`) and be signed by a linked key or a rotation from one. The marketplace's revocations aren't added to the feeds it serves yet.
 
 **Standalone apps and the countersignature.** The plugin inside a standalone app is covered by the app's code signature, so the marketplace can't add a countersignature to it afterward. The proposed order is: publish the plugin first, receive the countersigned package (`notcho publish` saves it), run `notcho build --app` with that package, then publish the app build. Step 2 checks that the app bundles the approved package. That way, the handoff's host sees the marketplace's countersignature too.
 

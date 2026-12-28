@@ -8,8 +8,8 @@
 //! (the upload checked the rest: id, version, linked key); its permissions and network hosts
 //! against the last approved version below it (anything new warns); a static scan of `index.js`
 //! ([`scan_code`], which only warns, the sandbox being the boundary); and a malware scan. An app
-//! build: its size, that it bundles the package uploaded for its version (when it is a zip), and a
-//! malware scan.
+//! build: its size, that it bundles its version's package (when it is a zip; by hash, the package
+//! uploaded or, once the version is published, the countersigned one), and a malware scan.
 
 use notcho_core::package::{PackageArchive, ZipArchive, read_package_and_signature};
 use notcho_core::signature;
@@ -150,7 +150,7 @@ impl Listings {
     }
 
     /// The file at `blob`; one that isn't there is the marketplace's failure, not the upload's.
-    async fn quarantined(&self, blob: &str) -> Result<Vec<u8>> {
+    pub(super) async fn quarantined(&self, blob: &str) -> Result<Vec<u8>> {
         let found = self.ports.blobs.get(blob).await?;
         Ok(found.ok_or_else(|| accounts::Error::Internal(format!("{blob} is missing")))?)
     }
@@ -254,7 +254,7 @@ impl Listings {
 }
 
 /// Counts a check run's move, or keeps its failure if it is the first.
-fn tally(checked: Result<bool>, moved: &mut usize, failure: &mut Option<Error>) {
+pub(super) fn tally(checked: Result<bool>, moved: &mut usize, failure: &mut Option<Error>) {
     match checked {
         Ok(done) => *moved += usize::from(done),
         Err(error) => {
@@ -298,7 +298,14 @@ fn read(bytes: &[u8]) -> std::result::Result<(Manifest, String), String> {
     Ok((manifest, package.code))
 }
 
-/// Whether an app build bundles the package uploaded for its version, as `notcho build --app`
+/// Why an app build doesn't bundle `version`'s package, if [`bundle`] fails it.
+pub(super) fn unbundled(bytes: &[u8], version: &ListingVersion) -> Option<String> {
+    let check = bundle(bytes, version);
+    (check.outcome == Outcome::Fail).then_some(check.detail)
+}
+
+/// Whether an app build bundles its version's package, by its hash (`version.sha256`: the one
+/// uploaded, or the countersigned one once the version is published), as `notcho build --app`
 /// lays it out (`…/Plugins/<id>-<version>.notchoplugin`, spec §15.8). Only a zip can be looked
 /// into; a disk image is left to the reviewer.
 fn bundle(bytes: &[u8], version: &ListingVersion) -> Check {
@@ -328,13 +335,13 @@ fn bundle(bytes: &[u8], version: &ListingVersion) -> Check {
             .is_ok_and(|b| signature::hash(&b) == version.sha256)
     });
     if same {
-        result(
-            "bundle",
-            Outcome::Pass,
-            format!("bundles the uploaded {name}"),
-        )
+        let detail = format!("bundles {name}, {}", version.sha256);
+        result("bundle", Outcome::Pass, detail)
     } else {
-        let detail = format!("{name} isn't the package uploaded for {}", version.version);
+        let detail = format!(
+            "{name} isn't {}, the package of {}",
+            version.sha256, version.version
+        );
         result("bundle", Outcome::Fail, detail)
     }
 }

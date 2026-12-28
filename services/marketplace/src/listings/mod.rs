@@ -3,7 +3,10 @@
 //! under a domain another account verified. Its owner uploads signed packages, and app builds for
 //! a version; each is checked with `notcho_core`, kept in quarantine under its hash and recorded
 //! `pending`. The automated checks ([`Listings::run_checks`]) move it to `in_review` or reject it,
-//! and a reviewer approves or rejects it (NOT-479). The public reads show only what was published.
+//! and a reviewer approves or rejects it (NOT-479). The publish worker ([`Listings::run_publish`])
+//! countersigns what was approved and publishes it, and the marketplace serves its signed catalog,
+//! revocation list and the developers' update feeds (NOT-480). The public reads show only what was
+//! published.
 
 use std::sync::Arc;
 
@@ -11,20 +14,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::accounts::{self, Marketplace, Principal};
-use crate::ports::{Blobs, Clock, PortError, Scanner};
+use crate::ports::{Blobs, Clock, PortError, Scanner, Signer};
 use crate::store::StoreError;
 
 mod checks;
+mod distribution;
+mod publish;
 mod read;
-use read::{build_view, version_view};
 mod review;
 pub mod store;
 mod upload;
 mod write;
 
 pub use checks::{CHECKS_ACTOR, RULES, scan_code};
+pub use distribution::{BlockInput, CATALOG_DAYS};
+pub use publish::SIGNER_ACTOR;
 pub use review::{Decision, QueueItem, ReviewView};
-pub use store::{ListingQuery, ListingStore, Move};
+pub use store::{ListingQuery, ListingStore, Move, Published, VersionBlock};
 
 /// The largest plugin package (spec §12.1).
 pub const MAX_PACKAGE: usize = notcho_core::package::MAX_COMPRESSED as usize;
@@ -83,7 +89,7 @@ pub enum State {
     /// Checked, waiting for a reviewer.
     InReview,
     Rejected,
-    /// A reviewer approved it; it waits to be countersigned and published (NOT-480).
+    /// A reviewer approved it; it waits to be countersigned and published.
     Approved,
     Published,
 }
@@ -228,6 +234,9 @@ pub struct BuildView {
     pub state: State,
     pub sha256: String,
     pub size: i64,
+    /// Where it downloads from, once published.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// Only for the owner and reviewers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
@@ -243,6 +252,10 @@ pub struct VersionView {
     /// `notcho.json`: permissions, engines and the app's platforms come from it.
     pub manifest: Value,
     pub created_at: i64,
+    /// Where the package downloads from, once published: the countersigned package, whose
+    /// `sha256` and `size` these are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     pub builds: Vec<BuildView>,
     /// Only for the owner and reviewers.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -304,6 +317,8 @@ pub enum Error {
     NotInReview,
     /// A build was approved before its version's package.
     VersionNotApproved,
+    /// The update feed was refused, and why.
+    InvalidFeed(String),
 }
 
 impl Error {
@@ -322,6 +337,7 @@ impl Error {
             Self::TooLarge(_) => "too_large",
             Self::NotInReview => "not_in_review",
             Self::VersionNotApproved => "version_not_approved",
+            Self::InvalidFeed(_) => "invalid_feed",
         }
     }
 
@@ -351,6 +367,7 @@ impl Error {
             Self::VersionNotApproved => {
                 "approve the version's package before its builds".to_owned()
             }
+            Self::InvalidFeed(why) => format!("the feed was refused: {why}"),
         }
     }
 }
@@ -385,6 +402,7 @@ pub struct ListingPorts {
     pub blobs: Arc<dyn Blobs>,
     pub scanner: Arc<dyn Scanner>,
     pub clock: Arc<dyn Clock>,
+    pub signer: Arc<dyn Signer>,
 }
 
 /// The listing rules. Publishing rights come from the account rules.

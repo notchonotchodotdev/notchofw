@@ -15,11 +15,12 @@ use std::sync::{Arc, Mutex};
 
 use notcho_core::signature::{DeveloperKey, sign_account_link};
 use notcho_marketplace::accounts::{Marketplace, Ports, Principal};
-use notcho_marketplace::adapters::MemoryLimiter;
+use notcho_marketplace::adapters::{KeySigner, MemoryLimiter};
 use notcho_marketplace::community::{Community, CommunityPorts, CommunityStore};
 use notcho_marketplace::listings::{ListingPorts, ListingStore, Listings};
 use notcho_marketplace::ports::{
-    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random, Scanner, Verdict,
+    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random, Scanner, Signer,
+    Verdict,
 };
 use notcho_marketplace::store::{Account, Store};
 
@@ -207,12 +208,78 @@ impl Scanner for FakeScanner {
     }
 }
 
+/// The marketplace key: seed 77, in memory; every call fails when `down`.
+pub struct FakeSigner {
+    pub key: KeySigner,
+    pub down: std::sync::atomic::AtomicBool,
+}
+
+impl Default for FakeSigner {
+    fn default() -> Self {
+        Self {
+            key: KeySigner(DeveloperKey::from_seed([77; 32])),
+            down: std::sync::atomic::AtomicBool::default(),
+        }
+    }
+}
+
+impl FakeSigner {
+    /// The marketplace key's public half, as a host ships it.
+    pub fn public(&self) -> notcho_core::signature::PublicKey {
+        self.key.0.public()
+    }
+
+    fn check(&self) -> Result<(), PortError> {
+        if self.down.load(Ordering::SeqCst) {
+            Err(PortError("kms down".to_owned()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Signer for FakeSigner {
+    fn countersign<'a>(
+        &'a self,
+        file: &'a notcho_core::signature::SignatureFile,
+    ) -> BoxFuture<'a, Result<notcho_core::signature::Countersignature, PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.key.countersign(file).await
+        })
+    }
+
+    fn catalog<'a>(
+        &'a self,
+        listings: &'a [notcho_core::catalog::Listing],
+        expires: u64,
+    ) -> BoxFuture<'a, Result<notcho_core::catalog::CatalogFile, PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.key.catalog(listings, expires).await
+        })
+    }
+
+    fn block<'a>(
+        &'a self,
+        plugin: &'a str,
+        versions: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<notcho_core::catalog::Block, PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.key.block(plugin, versions, reason).await
+        })
+    }
+}
+
 pub struct World {
     pub market: Arc<Marketplace>,
     pub listings: Arc<Listings>,
     pub community: Arc<Community>,
     pub blobs: Arc<MemoryBlobs>,
     pub scanner: Arc<FakeScanner>,
+    pub signer: Arc<FakeSigner>,
     pub store: Arc<dyn CommunityStore>,
     pub clock: Arc<FakeClock>,
     pub mailer: Arc<FakeMailer>,
@@ -233,6 +300,7 @@ impl World {
         let dns = Arc::new(FakeDns::default());
         let blobs = Arc::new(MemoryBlobs::default());
         let scanner = Arc::new(FakeScanner::default());
+        let signer = Arc::new(FakeSigner::default());
         let limiter = Arc::new(MemoryLimiter::new(clock.clone()));
         let random = Arc::new(FakeRandom::default());
         let ports = Ports {
@@ -250,6 +318,7 @@ impl World {
             blobs: blobs.clone(),
             scanner: scanner.clone(),
             clock: clock.clone(),
+            signer: signer.clone(),
         };
         let listings = Arc::new(Listings::new(listings, market.clone()));
         let community = CommunityPorts {
@@ -263,6 +332,7 @@ impl World {
             market,
             blobs,
             scanner,
+            signer,
             store,
             clock,
             mailer,

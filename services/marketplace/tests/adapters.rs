@@ -261,3 +261,49 @@ fn clamscan_answers_read_as_verdicts() {
         Err(PortError("clamscan failed (exit none)".to_owned()))
     );
 }
+
+#[tokio::test]
+async fn the_key_signer_reads_a_seed_file_and_signs_through_the_core() {
+    use notcho_core::catalog::{CatalogFile, block};
+    use notcho_core::signature::{DeveloperKey, sign};
+    use notcho_marketplace::adapters::KeySigner;
+    use notcho_marketplace::ports::Signer;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("market key");
+    std::fs::write(&path, [9; 32]).unwrap();
+    let signer = KeySigner::load(&path).unwrap();
+    let key = DeveloperKey::from_seed([9; 32]);
+    assert_eq!(signer.0.public(), key.public());
+
+    let package = notcho_core::package::Package {
+        manifest: r#"{"id":"com.example.focus","version":"1.0.0"}"#.to_owned(),
+        code: String::new(),
+        source_map: None,
+        assets: std::collections::BTreeMap::new(),
+    };
+    let file = sign(
+        &package,
+        "com.example.focus",
+        "1.0.0",
+        &DeveloperKey::from_seed([1; 32]),
+    );
+    let counter = signer.countersign(&file).await.unwrap();
+    assert_eq!(counter, notcho_core::signature::countersign(&file, &key));
+    let catalog = signer.catalog(&[], 99).await.unwrap();
+    assert_eq!(catalog.key, key.public().to_string());
+    let now = std::time::UNIX_EPOCH;
+    let marketplaces = [("m".to_owned(), key.public())];
+    assert!(CatalogFile::verify(&catalog, &marketplaces, now).is_ok());
+    let made = signer
+        .block("com.example.focus", "1.0.0", "malware")
+        .await
+        .unwrap();
+    assert_eq!(made, block(&key, "com.example.focus", "1.0.0", "malware"));
+
+    std::fs::write(&path, [9; 31]).unwrap();
+    let PortError(why) = KeySigner::load(&path).err().unwrap();
+    assert_eq!(why, "signing key: the file isn't a 32-byte seed");
+    let PortError(why) = KeySigner::load(dir.path().join("none")).err().unwrap();
+    assert!(why.starts_with("signing key: "), "{why}");
+}

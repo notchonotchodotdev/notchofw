@@ -1,6 +1,7 @@
 //! The `ListingStore` port: what the listing rules keep, beside the account data. The Postgres
 //! store and the tests' in-memory fake pass the same contract (`tests/support/listing_contract.rs`).
 
+use notcho_core::catalog::Block;
 use serde::Serialize;
 
 use crate::ports::BoxFuture;
@@ -35,6 +36,25 @@ pub struct Move {
     pub actor: String,
     /// Why it was rejected, or a reviewer's note.
     pub reason: Option<String>,
+    pub at: i64,
+}
+
+/// Where a published file is (ADR 0032 §3): its hash, size and public path replace the
+/// quarantined upload's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Published {
+    pub sha256: String,
+    pub size: i64,
+    pub blob: String,
+}
+
+/// A marketplace-signed block of some versions of a listing (ADR 0032 §9's third level), as kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionBlock {
+    /// `plugin` is the listing's id.
+    pub block: Block,
+    /// The reviewer who blocked them.
+    pub actor: String,
     pub at: i64,
 }
 
@@ -86,4 +106,24 @@ pub trait ListingStore: Store {
         listing: &'a str,
         version: &'a str,
     ) -> BoxFuture<'a, StoreResult<Vec<Move>>>;
+
+    /// Makes `change` (to `published`) if the version (or build) is still in `change.from`: sets
+    /// its state and `file` (hash, size and path) and appends `change` to the log, at once. Its
+    /// reason and report stay. Whether it did.
+    fn publish<'a>(
+        &'a self,
+        change: &'a Move,
+        file: &'a Published,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    fn insert_block<'a>(&'a self, block: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>>;
+    /// Every block, oldest first.
+    fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>>;
+    /// Replaces the developer-signed update feed of `listing`.
+    fn set_feed<'a>(
+        &'a self,
+        listing: &'a str,
+        feed: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<()>>;
+    fn feed<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<String>>>;
 }

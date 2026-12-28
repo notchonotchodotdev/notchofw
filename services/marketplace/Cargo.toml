@@ -49,14 +49,15 @@ tokio = { version = "=1.55.0", default-features = false, features = [
   "time",
 ] }
 url = "=2.5.9"
+# Re-zips a package with its countersigned `notcho.sig`, as notcho-core reads them (ADR 0008).
+zip = { version = "=9.10.1", default-features = false, features = [
+  "deflate-flate2",
+] }
 
 [target.'cfg(not(loom))'.dev-dependencies]
 http-body-util = { version = "=0.1.5", features = ["channel"] }
 tempfile = "=3.27.0"
 tower = { version = "=0.5.3", features = ["util"] }
-zip = { version = "=9.10.1", default-features = false, features = [
-  "deflate-flate2",
-] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

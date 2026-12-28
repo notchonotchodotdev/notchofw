@@ -34,7 +34,7 @@ impl Listings {
             .await?
             .ok_or(accounts::Error::NotFound)?;
         let builds = self.ports.store.builds(id).await?;
-        Ok(version_view(
+        Ok(self.version_view(
             found,
             builds
                 .into_iter()
@@ -80,7 +80,7 @@ impl Listings {
         versions.retain(|v| v.state == State::Published);
         let builds = self.ports.store.builds(&listing.id).await?;
         let published = |b: &AppBuild| b.state == State::Published;
-        let versions = newest_first(versions, &builds, published, false);
+        let versions = self.newest_first(versions, &builds, published, false);
         Ok(ListingView {
             id: listing.id,
             kind: listing.kind,
@@ -100,59 +100,68 @@ impl Listings {
             versions,
         })
     }
-}
 
-/// The views of `versions`, newest first, each with those of its `builds` that `keep` keeps.
-pub(super) fn newest_first(
-    mut versions: Vec<ListingVersion>,
-    builds: &[AppBuild],
-    keep: impl Fn(&AppBuild) -> bool,
-    reviewed: bool,
-) -> Vec<VersionView> {
-    versions.sort_by_key(|v| Reverse(Version::parse(&v.version).ok()));
-    versions
-        .into_iter()
-        .map(|v| {
-            let own = builds
-                .iter()
-                .filter(|b| b.version == v.version && keep(b))
-                .cloned()
-                .collect();
-            version_view(v, own, reviewed)
-        })
-        .collect()
-}
-
-/// `version`'s view with `builds`; with its review (reason and report) when `reviewed`.
-pub(super) fn version_view(
-    version: ListingVersion,
-    builds: Vec<AppBuild>,
-    reviewed: bool,
-) -> VersionView {
-    VersionView {
-        review: reviewed.then(|| review(version.reason.clone(), version.report.as_deref())),
-        manifest: serde_json::from_str(&version.manifest).unwrap_or_default(),
-        version: version.version,
-        state: version.state,
-        sha256: version.sha256,
-        size: version.size,
-        developer: version.developer,
-        created_at: version.created_at,
-        builds: builds
+    /// The views of `versions`, newest first, each with those of its `builds` that `keep` keeps.
+    pub(super) fn newest_first(
+        &self,
+        mut versions: Vec<ListingVersion>,
+        builds: &[AppBuild],
+        keep: impl Fn(&AppBuild) -> bool,
+        reviewed: bool,
+    ) -> Vec<VersionView> {
+        versions.sort_by_key(|v| Reverse(Version::parse(&v.version).ok()));
+        versions
             .into_iter()
-            .map(|b| build_view(b, reviewed))
-            .collect(),
+            .map(|v| {
+                let own = builds
+                    .iter()
+                    .filter(|b| b.version == v.version && keep(b))
+                    .cloned()
+                    .collect();
+                self.version_view(v, own, reviewed)
+            })
+            .collect()
     }
-}
 
-pub(super) fn build_view(build: AppBuild, reviewed: bool) -> BuildView {
-    BuildView {
-        review: reviewed.then(|| review(build.reason.clone(), build.report.as_deref())),
-        os: build.os,
-        file: build.file,
-        state: build.state,
-        sha256: build.sha256,
-        size: build.size,
+    /// `version`'s view with `builds`; with its review (reason and report) when `reviewed`.
+    pub(super) fn version_view(
+        &self,
+        version: ListingVersion,
+        builds: Vec<AppBuild>,
+        reviewed: bool,
+    ) -> VersionView {
+        VersionView {
+            review: reviewed.then(|| review(version.reason.clone(), version.report.as_deref())),
+            url: self.download_url(version.state, &version.blob),
+            manifest: serde_json::from_str(&version.manifest).unwrap_or_default(),
+            version: version.version,
+            state: version.state,
+            sha256: version.sha256,
+            size: version.size,
+            developer: version.developer,
+            created_at: version.created_at,
+            builds: builds
+                .into_iter()
+                .map(|b| self.build_view(b, reviewed))
+                .collect(),
+        }
+    }
+
+    pub(super) fn build_view(&self, build: AppBuild, reviewed: bool) -> BuildView {
+        BuildView {
+            review: reviewed.then(|| review(build.reason.clone(), build.report.as_deref())),
+            url: self.download_url(build.state, &build.blob),
+            os: build.os,
+            file: build.file,
+            state: build.state,
+            sha256: build.sha256,
+            size: build.size,
+        }
+    }
+
+    /// Where a published file downloads from; nothing else does.
+    pub(super) fn download_url(&self, state: State, blob: &str) -> Option<String> {
+        (state == State::Published).then(|| format!("{}/{blob}", self.market.site()))
     }
 }
 

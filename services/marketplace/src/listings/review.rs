@@ -7,7 +7,6 @@
 
 use serde::Deserialize;
 
-use super::read::newest_first;
 use super::*;
 
 const MAX_REASON_CHARS: usize = 1000;
@@ -145,11 +144,11 @@ impl Listings {
         self.owned(principal, id).await?;
         let versions = self.ports.store.versions(id).await?;
         let builds = self.ports.store.builds(id).await?;
-        Ok(newest_first(versions, &builds, |_| true, true))
+        Ok(self.newest_first(versions, &builds, |_| true, true))
     }
 
     /// Listing `id`, if the request may review it: a reviewer's, not of their own account.
-    async fn reviewable(&self, principal: &Principal, id: &str) -> Result<Listing> {
+    pub(super) async fn reviewable(&self, principal: &Principal, id: &str) -> Result<Listing> {
         self.market.may_review(principal)?;
         let listing = self.find(id).await?;
         if listing.account_id == principal.account.id {

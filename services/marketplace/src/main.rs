@@ -9,8 +9,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     use notcho_marketplace::accounts::{Marketplace, Ports};
     use notcho_marketplace::adapters::{
-        DohDns, FsBlobs, GitHubOAuth, MemoryLimiter, OsRandom, StderrMailer, SystemClock,
-        http_client,
+        DohDns, FsBlobs, GitHubOAuth, KeySigner, MemoryLimiter, OsRandom, StderrMailer,
+        SystemClock, http_client,
     };
     use notcho_marketplace::clamav::ClamScan;
     use notcho_marketplace::community::{Community, CommunityPorts};
@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         blobs: Arc::new(FsBlobs::new(var("MARKET_BLOBS")?)),
         scanner: Arc::new(scanner),
         clock: clock.clone(),
+        signer: Arc::new(KeySigner::load(var("MARKET_SIGNING_KEY")?).map_err(|e| e.0)?),
     };
     let listings = Arc::new(Listings::new(listings, market.clone()));
     let community = Arc::new(Community::new(
@@ -78,7 +79,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     });
-    // The automated checks, on what was uploaded since the last run (NOT-479).
+    // The automated checks, on what was uploaded since the last run (NOT-479), then
+    // countersigning and publishing what reviewers approved (NOT-480).
     let checker = listings.clone();
     tokio::spawn(async move {
         let mut every_minute = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -86,6 +88,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             every_minute.tick().await;
             if let Err(error) = checker.run_checks().await {
                 eprintln!("checks failed: {error:?}");
+            }
+            if let Err(error) = checker.run_publish().await {
+                eprintln!("publishing failed: {error:?}");
             }
         }
     });

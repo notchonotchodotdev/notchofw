@@ -1,6 +1,6 @@
 //! The real adapters behind [`crate::ports`]: the system clock, the OS's randomness, GitHub's OAuth
 //! API, DNS over HTTPS, the blob store's folder, rate limits in memory and what `clamscan` answers
-//! (the process itself is run by [`crate::clamav`]). The HTTP ones take their base URLs, so the tests point them at a local
+//! (the process itself is run by [`crate::clamav`]), and the marketplace key from a file. The HTTP ones take their base URLs, so the tests point them at a local
 //! server.
 
 use std::collections::HashMap;
@@ -12,8 +12,12 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use notcho_core::catalog::{self, Block, CatalogFile, Listing};
+use notcho_core::signature::{self, Countersignature, DeveloperKey, SignatureFile};
+
 use crate::ports::{
-    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random, Verdict,
+    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random, Signer,
+    Verdict,
 };
 
 /// Sent with every request (ADR 0032 §7 names clients `notcho/<version>`).
@@ -342,5 +346,50 @@ pub fn clamscan_verdict(code: Option<i32>, stdout: &str) -> Result<Verdict, Port
             let code = other.map_or_else(|| "none".to_owned(), |c| c.to_string());
             Err(PortError(format!("clamscan failed (exit {code})")))
         }
+    }
+}
+
+/// The marketplace key held in this process, read from a file of its 32-byte seed.
+// shortcut: the private key sits on the service's disk and in its memory; replace it with a KMS
+// adapter (ADR 0032, Decisions 4) before the marketplace opens.
+pub struct KeySigner(pub DeveloperKey);
+
+impl KeySigner {
+    /// The key whose seed is the file at `path`.
+    pub fn load(path: impl AsRef<std::path::Path>) -> Result<Self, PortError> {
+        let bytes = std::fs::read(path).map_err(|e| PortError(format!("signing key: {e}")))?;
+        let seed = <[u8; 32]>::try_from(bytes.as_slice())
+            .map_err(|_| PortError("signing key: the file isn't a 32-byte seed".to_owned()))?;
+        Ok(Self(DeveloperKey::from_seed(seed)))
+    }
+}
+
+impl Signer for KeySigner {
+    fn countersign<'a>(
+        &'a self,
+        file: &'a SignatureFile,
+    ) -> BoxFuture<'a, Result<Countersignature, PortError>> {
+        Box::pin(std::future::ready(Ok(signature::countersign(
+            file, &self.0,
+        ))))
+    }
+
+    fn catalog<'a>(
+        &'a self,
+        listings: &'a [Listing],
+        expires: u64,
+    ) -> BoxFuture<'a, Result<CatalogFile, PortError>> {
+        let signed = catalog::sign_catalog(listings, expires, &self.0);
+        Box::pin(std::future::ready(Ok(signed)))
+    }
+
+    fn block<'a>(
+        &'a self,
+        plugin: &'a str,
+        versions: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<Block, PortError>> {
+        let block = catalog::block(&self.0, plugin, versions, reason);
+        Box::pin(std::future::ready(Ok(block)))
     }
 }

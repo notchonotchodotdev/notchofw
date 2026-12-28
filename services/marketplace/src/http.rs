@@ -12,17 +12,20 @@ use axum::extract::{
     ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State,
 };
 use axum::http::request::Parts;
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Form, Json, Router};
+use notcho_core::feed::FEED_LIMIT;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::accounts::{Error, Marketplace, OAuthError, Principal, ProfileChange};
 use crate::community::{self, Community, RatingInput, ReportDecision, ReportInput, TakedownInput};
-use crate::listings::{self, Decision, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search};
+use crate::listings::{
+    self, BlockInput, Decision, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search,
+};
 
 type Market = State<Arc<Marketplace>>;
 
@@ -414,6 +417,17 @@ pub fn api(community: Arc<Community>) -> Router {
         .route("/v1/review/queue", get(queue))
         .route("/v1/review/{id}/{version}", get(review).post(decide))
         .route("/v1/review/{id}/{version}/{os}", post(decide_build))
+        .route("/v1/catalog", get(catalog))
+        .route("/v1/revocations", get(revocations))
+        .route("/v1/listings/{id}/blocks", post(block))
+        .route(
+            "/v1/listings/{id}/feed",
+            get(feed)
+                .put(put_feed)
+                .layer(DefaultBodyLimit::max(FEED_LIMIT)),
+        )
+        .route("/p/{*path}", get(download))
+        .route("/a/{*path}", get(download))
         .with_state(listings.clone());
     router(listings.market().clone())
         .merge(routes)
@@ -424,9 +438,10 @@ impl IntoResponse for listings::Error {
     fn into_response(self) -> Response {
         let status = match &self {
             Self::Account(error) => return error.clone().into_response(),
-            Self::InvalidPackage(_) | Self::WrongPlugin(_) | Self::Unsigned => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::InvalidPackage(_)
+            | Self::WrongPlugin(_)
+            | Self::Unsigned
+            | Self::InvalidFeed(_) => StatusCode::BAD_REQUEST,
             Self::IdReserved(_) | Self::KeyNotLinked => StatusCode::FORBIDDEN,
             Self::IdTaken
             | Self::VersionNotNewer
@@ -558,6 +573,65 @@ async fn decide_build(
         .decide(&principal, &id, &version, Some(&os), &decision)
         .await?;
     Ok(Json(view).into_response())
+}
+
+// Countersigned packages, the catalog, revocations and feeds (NOT-480).
+
+/// `body` as JSON that caches and CDNs may keep for 5 minutes (ADR 0032 §3).
+fn cached(body: impl Into<axum::body::Body>, kind: &'static str) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, HeaderValue::from_static(kind)),
+        (
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=300"),
+        ),
+    ];
+    (headers, body.into()).into_response()
+}
+
+async fn catalog(State(shop): Shop) -> Result<Response, listings::Error> {
+    Ok(cached(shop.catalog().await?.to_json(), "application/json"))
+}
+
+async fn revocations(State(shop): Shop) -> Result<Response, listings::Error> {
+    let list = shop.revocations().await?;
+    let body = serde_json::to_string(&list).expect("a revocation list serializes");
+    Ok(cached(body, "application/json"))
+}
+
+async fn block(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+    Body(input): Body<BlockInput>,
+) -> Result<Response, listings::Error> {
+    let made = shop.block(&principal, &id, &input).await?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+async fn put_feed(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<StatusCode, listings::Error> {
+    let bytes = upload_body(body, FEED_LIMIT)?;
+    shop.put_feed(&principal, &id, &bytes).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn feed(State(shop): Shop, Path(id): Path<String>) -> Result<Response, listings::Error> {
+    Ok(cached(shop.feed(&id).await?, "application/json"))
+}
+
+/// A published file: immutable, since its path names its content.
+async fn download(State(shop): Shop, uri: Uri) -> Result<Response, listings::Error> {
+    let bytes = shop.download(uri.path().trim_start_matches('/')).await?;
+    let headers = [
+        (header::CONTENT_TYPE, "application/octet-stream"),
+        (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+    ];
+    Ok((headers, bytes).into_response())
 }
 
 // Ratings, reviews, reports and takedowns (NOT-484). The listing's page and a version's are read

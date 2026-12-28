@@ -318,6 +318,12 @@ impl Marketplace {
         self.ports.clock.now()
     }
 
+    /// The website's origin; published files download from under it too.
+    #[must_use]
+    pub fn site(&self) -> &str {
+        &self.site
+    }
+
     /// `len` random bytes in base64url.
     fn secret(&self, len: usize) -> String {
         BASE64URL_NOPAD.encode(&self.ports.random.bytes(len))

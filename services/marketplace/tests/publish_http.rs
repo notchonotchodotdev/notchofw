@@ -1,0 +1,213 @@
+//! The publishing routes of the HTTP API (ADR 0032 §3, §5, §7, §9; NOT-480) on the fakes: the
+//! catalog, the revocation list, blocks, update feeds and the published files.
+#![cfg(not(loom))]
+
+mod support;
+
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use notcho_core::catalog::CatalogFile;
+use notcho_core::feed::{Release, sign_feed};
+use notcho_marketplace::accounts::Principal;
+use notcho_marketplace::listings::Decision;
+use notcho_marketplace::ports::Clock;
+use serde_json::{Value, json};
+use support::World;
+use support::api::Api;
+use support::packages::{key, signed};
+use tower::ServiceExt;
+
+const ID: &str = "com.example.focus";
+
+/// An API where ada listed `ID` and 1.0.0 was published; ada's and rex's tokens.
+async fn published() -> (Api, String, String) {
+    let api = Api::of(World::new());
+    let ada = api.world.publisher_token("ada@example.com", &key(1)).await;
+    let body = json!({ "kind": "both", "name": "Focus", "summary": "Keeps you on task" });
+    let (status, _) = api
+        .json(Method::PUT, &format!("/v1/listings/{ID}"), &ada, &body)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let path = format!("/v1/listings/{ID}/versions");
+    let package = Body::from(signed(ID, "1.0.0", &key(1)));
+    let (status, _) = api.call(Method::POST, &path, Some(&ada), package).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let world = &api.world;
+    world.listings.run_checks().await.unwrap();
+    let rex: Principal = world.reviewer("rex@example.com").await;
+    let yes = Decision {
+        approve: true,
+        reason: None,
+    };
+    world
+        .listings
+        .decide(&rex, ID, "1.0.0", None, &yes)
+        .await
+        .unwrap();
+    world.listings.run_publish().await.unwrap();
+    let rex = world.session("rex@example.com").await;
+    (api, ada, rex)
+}
+
+fn code(body: &Value) -> &str {
+    body["error"]["code"].as_str().unwrap()
+}
+
+/// `GET path`: its status, headers and bytes.
+async fn raw(api: &Api, path: &str) -> (StatusCode, header::HeaderMap, Vec<u8>) {
+    let request = Request::get(path).body(Body::empty()).unwrap();
+    let response = api.app.clone().oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes().to_vec();
+    (parts.status, parts.headers, bytes)
+}
+
+fn header(headers: &header::HeaderMap, name: header::HeaderName) -> &str {
+    headers.get(name).unwrap().to_str().unwrap()
+}
+
+#[tokio::test]
+async fn the_catalog_and_revocations_are_public_and_cached_briefly() {
+    let (api, _, _) = published().await;
+    let (status, headers, bytes) = raw(&api, "/v1/catalog?channel=stable").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(header(&headers, header::CONTENT_TYPE), "application/json");
+    assert_eq!(
+        header(&headers, header::CACHE_CONTROL),
+        "public, max-age=300"
+    );
+    let catalog = CatalogFile::parse(&bytes).unwrap();
+    assert_eq!(catalog.key, api.world.signer.public().to_string());
+    assert_eq!(catalog.catalog["listings"][0]["id"], ID);
+
+    let (status, body) = api.get("/v1/revocations").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "v": 1, "revocations": [], "blocks": [], "licenses": [] })
+    );
+
+    api.world
+        .signer
+        .down
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = api.get("/v1/catalog").await;
+    assert_eq!((status, code(&body)), (StatusCode::BAD_GATEWAY, "upstream"));
+}
+
+#[tokio::test]
+async fn a_reviewer_blocks_a_version_through_the_api() {
+    let (api, ada, rex) = published().await;
+    let path = format!("/v1/listings/{ID}/blocks");
+    let input = json!({ "versions": "1.0.0", "reason": "malware" });
+    let (status, body) = api.json(Method::POST, &path, &rex, &input).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["plugin"], ID);
+    assert_eq!(body["versions"], "1.0.0");
+    let (_, list) = api.get("/v1/revocations").await;
+    assert_eq!(list["blocks"][0], body);
+
+    let (status, body) = api.json(Method::POST, &path, &ada, &input).await;
+    assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "forbidden"));
+    let bad = json!({ "versions": "nope", "reason": "malware" });
+    let (status, body) = api.json(Method::POST, &path, &rex, &bad).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+    let (status, _) = api
+        .call(Method::POST, &path, None, Body::from(input.to_string()))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+fn feed(api: &Api, signer: u8) -> String {
+    let release = Release {
+        version: "1.0.0".to_owned(),
+        notcho: "^1.0.0".to_owned(),
+        url: "https://market.example/p/x.notchoplugin".to_owned(),
+        sha256: format!("sha256:{}", "a".repeat(64)),
+        size: 100,
+    };
+    let expires = api.world.clock.now() as u64 + 86_400;
+    sign_feed(ID, &[release], expires, &key(signer)).to_json()
+}
+
+#[tokio::test]
+async fn the_owner_puts_a_feed_and_anyone_reads_it() {
+    let (api, ada, _) = published().await;
+    let path = format!("/v1/listings/{ID}/feed");
+    let (status, body) = api.get(&path).await;
+    assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+
+    let text = feed(&api, 1);
+    let (status, _) = api
+        .call(Method::PUT, &path, Some(&ada), Body::from(text.clone()))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, headers, bytes) = raw(&api, &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, text.as_bytes());
+    assert_eq!(
+        header(&headers, header::CACHE_CONTROL),
+        "public, max-age=300"
+    );
+
+    let (status, body) = api
+        .call(Method::PUT, &path, Some(&ada), Body::from("{}"))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_feed")
+    );
+    let (status, body) = api
+        .call(Method::PUT, &path, Some(&ada), Body::from(feed(&api, 2)))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::FORBIDDEN, "key_not_linked")
+    );
+    let huge = vec![b' '; 256 * 1024 + 1];
+    let (status, body) = api
+        .call(Method::PUT, &path, Some(&ada), Body::from(huge))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::PAYLOAD_TOO_LARGE, "too_large")
+    );
+}
+
+#[tokio::test]
+async fn published_files_download_as_immutable() {
+    let (api, ada, _) = published().await;
+    let (_, versions) = api
+        .call(
+            Method::GET,
+            &format!("/v1/listings/{ID}/uploads"),
+            Some(&ada),
+            Body::empty(),
+        )
+        .await;
+    let url = versions["versions"][0]["url"].as_str().unwrap().to_owned();
+    let path = url.strip_prefix(support::SITE).unwrap();
+    assert!(path.starts_with(&format!("/p/{ID}/1.0.0/")), "{path}");
+    let (status, headers, bytes) = raw(&api, path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        header(&headers, header::CACHE_CONTROL),
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(
+        notcho_core::signature::hash(&bytes),
+        versions["versions"][0]["sha256"]
+    );
+    // The public version page carries the URL too.
+    let (_, page) = api.get(&format!("/v1/listings/{ID}/versions/1.0.0")).await;
+    assert_eq!(page["url"], url.as_str());
+
+    for missing in ["/a/none", "/p/..%2Fquarantine", "/p/none.notchoplugin"] {
+        let (status, _, _) = raw(&api, missing).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+}

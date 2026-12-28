@@ -1,8 +1,11 @@
 //! The ports the account logic depends on (spec §3.2): the clock, randomness, mail, GitHub, DNS,
-//! rate limits and the malware scanner. Real adapters are in [`crate::adapters`]; the tests use fakes.
+//! rate limits, the malware scanner and the marketplace's signing key. Real adapters are in [`crate::adapters`]; the tests use fakes.
 
 use std::future::Future;
 use std::pin::Pin;
+
+use notcho_core::catalog::{Block, CatalogFile, Listing};
+use notcho_core::signature::{Countersignature, SignatureFile};
 
 /// A boxed future, so ports stay object-safe.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -84,4 +87,27 @@ pub enum Verdict {
 /// Scans a file for malware: ClamAV (ADR 0032, Decisions 11).
 pub trait Scanner: Send + Sync {
     fn scan<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<Verdict, PortError>>;
+}
+
+/// The marketplace's signing key (ADR 0032 §4 step 4, §5, §9): a KMS in production, so the
+/// private key never leaves it. Each method signs through `notcho_core`, with its own prefix.
+pub trait Signer: Send + Sync {
+    /// The countersignature over `file`'s statement.
+    fn countersign<'a>(
+        &'a self,
+        file: &'a SignatureFile,
+    ) -> BoxFuture<'a, Result<Countersignature, PortError>>;
+    /// The catalog of `listings` that `expires` (seconds since 1970, UTC).
+    fn catalog<'a>(
+        &'a self,
+        listings: &'a [Listing],
+        expires: u64,
+    ) -> BoxFuture<'a, Result<CatalogFile, PortError>>;
+    /// A block of the `versions` (an npm range) of `plugin`, for `reason`.
+    fn block<'a>(
+        &'a self,
+        plugin: &'a str,
+        versions: &'a str,
+        reason: &'a str,
+    ) -> BoxFuture<'a, Result<Block, PortError>>;
 }

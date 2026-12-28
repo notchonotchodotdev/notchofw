@@ -1,8 +1,10 @@
 //! The `ListingStore` contract (spec §3.2, Liskov): the in-memory fake and the Postgres store both
 //! pass it.
 
+use notcho_core::catalog::Block;
 use notcho_marketplace::listings::{
-    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, State,
+    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published, State,
+    VersionBlock,
 };
 use notcho_marketplace::store::{Account, StoreError};
 
@@ -110,6 +112,7 @@ pub async fn contract(store: &dyn ListingStore) {
     builds(store).await;
     search(store).await;
     review(store).await;
+    publishing(store).await;
 }
 
 async fn listings(store: &dyn ListingStore) {
@@ -422,4 +425,107 @@ async fn review(store: &dyn ListingStore) {
         [checked, rejected, build_checked]
     );
     assert!(store.log(id, "2.0.0").await.unwrap().is_empty());
+}
+
+fn file(name: &str) -> Published {
+    Published {
+        sha256: format!("sha256:{name}"),
+        size: 42,
+        blob: format!("p/{name}"),
+    }
+}
+
+async fn publishing(store: &dyn ListingStore) {
+    let id = "com.example.publish";
+    store
+        .insert_listing(&listing(id, "l1", Kind::Both, "Publish"))
+        .await
+        .unwrap();
+    let mut approved = version(id, "1.0.0", State::Approved, 1);
+    approved.reason = Some("Fine".to_owned());
+    approved.report = Some("{}".to_owned());
+    store.insert_version(&approved).await.unwrap();
+    let mut build_row = build(id, "1.0.0", "macos");
+    build_row.state = State::Approved;
+    store.insert_build(&build_row).await.unwrap();
+
+    // A version is published with its new file, once, from the state the move names; the reason
+    // and report stay, and the move is logged.
+    let signer = moved(
+        id,
+        "1.0.0",
+        None,
+        (State::Approved, State::Published),
+        "signer",
+        Some("countersigned"),
+    );
+    assert!(store.publish(&signer, &file("v")).await.unwrap());
+    assert!(!store.publish(&signer, &file("w")).await.unwrap());
+    let found = store.version(id, "1.0.0").await.unwrap().unwrap();
+    assert_eq!(found.state, State::Published);
+    assert_eq!(
+        (found.sha256.as_str(), found.size, found.blob.as_str()),
+        ("sha256:v", 42, "p/v")
+    );
+    assert_eq!(found.reason.as_deref(), Some("Fine"));
+    assert_eq!(found.report.as_deref(), Some("{}"));
+    // A build by its OS; another OS or version moves nothing.
+    let other_os = moved(
+        id,
+        "1.0.0",
+        Some("linux"),
+        (State::Approved, State::Published),
+        "signer",
+        None,
+    );
+    assert!(!store.publish(&other_os, &file("b")).await.unwrap());
+    let unknown = moved(
+        id,
+        "9.0.0",
+        None,
+        (State::Approved, State::Published),
+        "signer",
+        None,
+    );
+    assert!(!store.publish(&unknown, &file("b")).await.unwrap());
+    let build_moved = moved(
+        id,
+        "1.0.0",
+        Some("macos"),
+        (State::Approved, State::Published),
+        "signer",
+        None,
+    );
+    assert!(store.publish(&build_moved, &file("b")).await.unwrap());
+    let built = &store.builds(id).await.unwrap()[0];
+    assert_eq!(built.state, State::Published);
+    assert_eq!(
+        (built.sha256.as_str(), built.size, built.blob.as_str()),
+        ("sha256:b", 42, "p/b")
+    );
+    assert_eq!(store.log(id, "1.0.0").await.unwrap(), [signer, build_moved]);
+
+    // Blocks, oldest first.
+    assert!(store.blocks().await.unwrap().is_empty());
+    let block = |versions: &str, at: i64| VersionBlock {
+        block: Block {
+            plugin: id.to_owned(),
+            versions: versions.to_owned(),
+            reason: "malware".to_owned(),
+            signature: "sig".to_owned(),
+        },
+        actor: "r1".to_owned(),
+        at,
+    };
+    let (first, second) = (block("1.0.0", 5), block("*", 3));
+    store.insert_block(&first).await.unwrap();
+    store.insert_block(&second).await.unwrap();
+    assert_eq!(store.blocks().await.unwrap(), [first, second]);
+
+    // One feed per listing, replaced.
+    assert_eq!(store.feed(id).await.unwrap(), None);
+    store.set_feed(id, "{\"v\":1}", 1).await.unwrap();
+    store.set_feed(id, "{\"v\":2}", 2).await.unwrap();
+    assert_eq!(store.feed(id).await.unwrap().as_deref(), Some("{\"v\":2}"));
+    assert_eq!(store.feed("com.example.focus").await.unwrap(), None);
 }

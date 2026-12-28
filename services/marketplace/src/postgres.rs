@@ -8,8 +8,11 @@ use sqlx::postgres::{PgArguments, PgPool, PgRow};
 use sqlx::query::Query;
 use sqlx::{Postgres, Row, SqlStr};
 
+use notcho_core::catalog::Block;
+
 use crate::listings::{
-    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, State,
+    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published, State,
+    VersionBlock,
 };
 use crate::ports::BoxFuture;
 use crate::store::{
@@ -37,6 +40,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0003_hardening.sql"),
     ),
     (4, "review", include_str!("../migrations/0004_review.sql")),
+    (5, "publish", include_str!("../migrations/0005_publish.sql")),
     (
         6,
         "community",
@@ -658,6 +662,23 @@ fn app_build(row: &PgRow) -> Result<AppBuild, sqlx::Error> {
     })
 }
 
+fn version_block(row: &PgRow) -> Result<VersionBlock, sqlx::Error> {
+    Ok(VersionBlock {
+        block: Block {
+            plugin: row.try_get("listing_id")?,
+            versions: row.try_get("versions")?,
+            reason: row.try_get("reason")?,
+            signature: row.try_get("signature")?,
+        },
+        actor: row.try_get("actor")?,
+        at: row.try_get("blocked_at")?,
+    })
+}
+
+fn feed_text(row: &PgRow) -> Result<String, sqlx::Error> {
+    row.try_get("feed")
+}
+
 fn moved(row: &PgRow) -> Result<Move, sqlx::Error> {
     Ok(Move {
         listing_id: row.try_get("listing_id")?,
@@ -947,5 +968,86 @@ impl ListingStore for PgStore {
                 moved,
             ),
         )
+    }
+
+    fn publish<'a>(&'a self, m: &'a Move, file: &'a Published) -> BoxFuture<'a, StoreResult<bool>> {
+        // One statement, as `transition`: the file and state change and the log row is appended.
+        let sql = if m.os.is_some() {
+            "WITH moved AS (UPDATE app_builds SET state = $5, sha256 = $9, size = $10, blob = $11 \
+             WHERE listing_id = $1 AND version = $2 AND os = $3 AND state = $4 RETURNING 1) \
+             INSERT INTO review_log (listing_id, version, os, from_state, to_state, actor, reason, moved_at) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8 FROM moved"
+        } else {
+            "WITH moved AS (UPDATE listing_versions SET state = $5, sha256 = $9, size = $10, blob = $11 \
+             WHERE listing_id = $1 AND version = $2 AND $3::TEXT IS NULL AND state = $4 RETURNING 1) \
+             INSERT INTO review_log (listing_id, version, os, from_state, to_state, actor, reason, moved_at) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8 FROM moved"
+        };
+        Box::pin(
+            self.changed(
+                sqlx::query(sql)
+                    .bind(&m.listing_id)
+                    .bind(&m.version)
+                    .bind(&m.os)
+                    .bind(m.from.as_str())
+                    .bind(m.to.as_str())
+                    .bind(&m.actor)
+                    .bind(&m.reason)
+                    .bind(m.at)
+                    .bind(&file.sha256)
+                    .bind(file.size)
+                    .bind(&file.blob),
+            ),
+        )
+    }
+
+    fn insert_block<'a>(&'a self, b: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(
+            self.execute(
+                sqlx::query(
+                    "INSERT INTO version_blocks (listing_id, versions, reason, signature, actor, \
+                     blocked_at) VALUES ($1, $2, $3, $4, $5, $6)",
+                )
+                .bind(&b.block.plugin)
+                .bind(&b.block.versions)
+                .bind(&b.block.reason)
+                .bind(&b.block.signature)
+                .bind(&b.actor)
+                .bind(b.at),
+            ),
+        )
+    }
+
+    fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>> {
+        Box::pin(self.rows(
+            sqlx::query("SELECT * FROM version_blocks ORDER BY id"),
+            version_block,
+        ))
+    }
+
+    fn set_feed<'a>(
+        &'a self,
+        listing: &'a str,
+        text: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(
+            self.execute(
+                sqlx::query(
+                    "INSERT INTO listing_feeds (listing_id, feed, updated_at) VALUES ($1, $2, $3) \
+                     ON CONFLICT (listing_id) DO UPDATE SET feed = $2, updated_at = $3",
+                )
+                .bind(listing)
+                .bind(text)
+                .bind(at),
+            ),
+        )
+    }
+
+    fn feed<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<String>>> {
+        Box::pin(self.row(
+            sqlx::query("SELECT feed FROM listing_feeds WHERE listing_id = $1").bind(listing),
+            feed_text,
+        ))
     }
 }

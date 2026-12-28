@@ -66,7 +66,7 @@ impl Listings {
             Err(StoreError::Conflict) => return Err(Error::VersionNotNewer),
             other => other?,
         }
-        Ok(version_view(version, Vec::new(), false))
+        Ok(self.version_view(version, Vec::new(), false))
     }
 
     /// Keeps the app build `file` of `version` for `os` in quarantine, `pending`. The automated
@@ -130,7 +130,7 @@ impl Listings {
             Err(StoreError::Conflict) => return Err(Error::BuildExists),
             other => other?,
         }
-        Ok(build_view(build, false))
+        Ok(self.build_view(build, false))
     }
 
     /// Stores `bytes` at `quarantine/<hex SHA-256><extension>`; returns `sha256:<hex>` and the path.

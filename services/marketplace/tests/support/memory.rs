@@ -6,7 +6,8 @@ use notcho_marketplace::community::{
     Action, CommunityStore, Moderation, Rating, Report, ReportState,
 };
 use notcho_marketplace::listings::{
-    AppBuild, Listing, ListingQuery, ListingStore, ListingVersion, Move, State,
+    AppBuild, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published, State,
+    VersionBlock,
 };
 use notcho_marketplace::ports::BoxFuture;
 use notcho_marketplace::store::{
@@ -24,6 +25,8 @@ struct Data {
     versions: Vec<ListingVersion>,
     builds: Vec<AppBuild>,
     log: Vec<Move>,
+    blocks: Vec<VersionBlock>,
+    feeds: Vec<(String, String)>,
     ratings: Vec<Rating>,
     reports: Vec<Report>,
     moderation: Vec<Moderation>,
@@ -660,6 +663,71 @@ impl ListingStore for MemoryStore {
             .cloned()
             .collect()))
     }
+
+    fn publish<'a>(
+        &'a self,
+        change: &'a Move,
+        file: &'a Published,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.failing() {
+            return ready(Err(StoreError::Backend("database down".to_owned())));
+        }
+        if self.lost() {
+            return ready(Ok(false));
+        }
+        let mut data = self.data.lock().unwrap();
+        let is = |listing: &str, version: &str, state: State| {
+            listing == change.listing_id && version == change.version && state == change.from
+        };
+        let row = match &change.os {
+            None => data
+                .versions
+                .iter_mut()
+                .find(|v| is(&v.listing_id, &v.version, v.state))
+                .map(|v| (&mut v.state, &mut v.sha256, &mut v.size, &mut v.blob)),
+            Some(os) => data
+                .builds
+                .iter_mut()
+                .find(|b| is(&b.listing_id, &b.version, b.state) && &b.os == os)
+                .map(|b| (&mut b.state, &mut b.sha256, &mut b.size, &mut b.blob)),
+        };
+        let Some((state, sha256, size, blob)) = row else {
+            return ready(Ok(false));
+        };
+        *state = change.to;
+        sha256.clone_from(&file.sha256);
+        *size = file.size;
+        blob.clone_from(&file.blob);
+        data.log.push(change.clone());
+        ready(Ok(true))
+    }
+
+    fn insert_block<'a>(&'a self, block: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>> {
+        self.data.lock().unwrap().blocks.push(block.clone());
+        ready(Ok(()))
+    }
+
+    fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>> {
+        ready(Ok(self.data.lock().unwrap().blocks.clone()))
+    }
+
+    fn set_feed<'a>(
+        &'a self,
+        listing: &'a str,
+        feed: &'a str,
+        _: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.data.lock().unwrap();
+        data.feeds.retain(|(id, _)| id != listing);
+        data.feeds.push((listing.to_owned(), feed.to_owned()));
+        ready(Ok(()))
+    }
+
+    fn feed<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<String>>> {
+        let data = self.data.lock().unwrap();
+        let found = data.feeds.iter().find(|(id, _)| id == listing);
+        ready(Ok(found.map(|(_, feed)| feed.clone())))
+    }
 }
 
 /// A store whose database is down: every call fails.
@@ -833,6 +901,21 @@ impl ListingStore for BrokenStore {
         broken()
     }
     fn log<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Move>>> {
+        broken()
+    }
+    fn publish<'a>(&'a self, _: &'a Move, _: &'a Published) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn insert_block<'a>(&'a self, _: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>> {
+        broken()
+    }
+    fn set_feed<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn feed<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<String>>> {
         broken()
     }
 }
