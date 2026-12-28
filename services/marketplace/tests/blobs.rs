@@ -60,3 +60,11 @@ async fn a_folder_that_cannot_be_written_fails() {
         assert!(blobs.get("quarantine/abc").await.is_err());
     }
 }
+
+#[tokio::test]
+async fn reading_a_folder_as_a_blob_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("quarantine").join("abc")).unwrap();
+    let blobs = FsBlobs::new(dir.path().to_owned());
+    assert!(blobs.get("quarantine/abc").await.is_err());
+}
