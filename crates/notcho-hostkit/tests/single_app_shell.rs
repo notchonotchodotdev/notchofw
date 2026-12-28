@@ -18,6 +18,8 @@ fn plugin(id: &str, from: Option<&str>) -> InstalledPlugin {
         error: None,
         from: from.map(str::to_owned),
         revoked: false,
+        blocked: false,
+        license: None,
     }
 }
 

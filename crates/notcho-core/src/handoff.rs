@@ -15,6 +15,7 @@ use notcho_protocol::handoff::{HostRecord, Runtime};
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
 
+use crate::catalog::Block;
 use crate::installer::{InstallError, check_abi, parse_for_host};
 use crate::kv::{Entries, KvError, KvStore};
 use crate::l10n::Message;
@@ -142,16 +143,23 @@ pub enum Signature {
 pub trait PackageTrust: Send + Sync {
     /// Who signed `package`; an error says why its signature doesn't verify.
     fn verify(&self, package: &[u8]) -> Result<Signature, String>;
+
+    /// Why a marketplace blocked `version` of `plugin` (ADR 0031's 2026-12-27 amendment), if one
+    /// did; none by default.
+    fn blocked(&self, _plugin: &str, _version: &str) -> Option<String> {
+        None
+    }
 }
 
 /// The real check (ADR 0031): `notcho.sig` verified by [`check_package`] as a first install, so a
 /// bad signature, or one by a `revoked` key, is an error even in Developer Mode, and a package
 /// without one is unsigned, which [`admit`] takes only in Developer Mode. A countersignature by
-/// one of `marketplaces` verifies too.
+/// one of `marketplaces` verifies too. A version one of `blocks` names is blocked.
 #[derive(Debug, Default, Clone)]
 pub struct SignedPackages {
     pub revoked: Vec<PublicKey>,
     pub marketplaces: Vec<(String, PublicKey)>,
+    pub blocks: Vec<Block>,
 }
 
 impl PackageTrust for SignedPackages {
@@ -171,6 +179,11 @@ impl PackageTrust for SignedPackages {
                 developer: signed.developer.fingerprint(),
             }),
         )
+    }
+
+    fn blocked(&self, plugin: &str, version: &str) -> Option<String> {
+        let block = self.blocks.iter().find(|b| b.covers(plugin, version))?;
+        Some(block.reason.clone())
     }
 }
 
@@ -206,8 +219,9 @@ impl Admission {
 }
 
 /// Checks a guest's plugin as an install (§12.3) for `host`, this build: its major version, its
-/// signature (an unsigned one only in `developer_mode`), its package and manifest, `engines.notcho`
-/// and `build.abi`. A guest that outranks the host makes it yield; a plugin it can't run for a
+/// signature (an unsigned one only in `developer_mode`), its package and manifest, `engines.notcho`,
+/// `build.abi` and whether a marketplace blocked its version, which refuses it even from a guest
+/// that outranks the host. A guest that outranks the host makes it yield; a plugin it can't run for a
 /// version mismatch makes the older app update; one that isn't valid is refused with why, as is a
 /// plugin id `taken` names a source of (the app or `notcho` it runs from).
 pub fn admit(
@@ -242,6 +256,14 @@ pub fn admit(
     };
     let checked = parse_for_host(&read.manifest, &host.runtime.version.to_string())
         .and_then(|(manifest, _)| check_abi(&manifest).map(|()| manifest));
+    // Before the guest may outrank the host: a blocked plugin runs nowhere.
+    if let Ok(manifest) = &checked {
+        let version = manifest.version().to_string();
+        if let Some(reason) = trust.blocked(manifest.id(), &version) {
+            let blocked = Message::new("handoff-blocked").arg("version", version);
+            return refuse(blocked.arg("reason", reason));
+        }
+    }
     if outranks(guest, host) {
         return Admission::Yield;
     }

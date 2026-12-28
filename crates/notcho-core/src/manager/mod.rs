@@ -163,6 +163,12 @@ pub struct InstalledPlugin {
     pub from: Option<String>,
     /// Its developer's key was revoked (ADR 0031): Settings flags it and offers to uninstall it.
     pub revoked: bool,
+    /// A marketplace blocked its version (ADR 0031's 2026-12-27 amendment): Settings flags it.
+    pub blocked: bool,
+    /// A paid plugin's license state (ADR 0033 §4), by [`LicenseState::name`]; `None` for a
+    /// free plugin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license: Option<&'static str>,
 }
 
 /// A guest app's plugin, as the host runs it (spec §15.8, ADR 0030): the package the app sent,
@@ -569,6 +575,12 @@ impl Manager {
         self.installer.marketplaces()
     }
 
+    /// Whether a block the registry keeps names `plugin` at its `manifest`'s version.
+    fn is_blocked(&self, plugin: &str, manifest: &Manifest) -> bool {
+        let version = manifest.version().to_string();
+        (self.registry.blocks().iter()).any(|block| block.covers(plugin, &version))
+    }
+
     /// Every installed plugin, highest priority first: those in the user's `order`, in it, then
     /// the rest by category, then by id (spec §9.3).
     #[must_use]
@@ -608,6 +620,8 @@ impl Manager {
                         .developer
                         .as_ref()
                         .is_some_and(|key| revoked.contains(key)),
+                    blocked: manifest.is_some_and(|m| self.is_blocked(id, m)),
+                    license: self.license(id).map(|state| state.name()),
                 };
                 // The entries come by id, and the sort is stable.
                 ((ordered.unwrap_or(usize::MAX), Reverse(category)), plugin)
@@ -629,6 +643,8 @@ impl Manager {
                 error: None,
                 from: Some(guest.app.clone()),
                 revoked: false,
+                blocked: self.is_blocked(id, manifest),
+                license: self.license(id).map(|state| state.name()),
             };
             (
                 (ordered.unwrap_or(usize::MAX), Reverse(Some(category))),
@@ -825,7 +841,9 @@ impl Manager {
                     );
                 }
                 let pins = self.registry.pins();
-                let releases = file.verify(plugin, &pins.pin(plugin), &pins.revoked, wall)?;
+                let mut releases = file.verify(plugin, &pins.pin(plugin), &pins.revoked, wall)?;
+                // A blocked version isn't downloaded only for the installer to refuse it.
+                releases.retain(|release| pins.blocked(plugin, &release.version).is_none());
                 let host = self.installer.host_version();
                 let declined = self
                     .registry

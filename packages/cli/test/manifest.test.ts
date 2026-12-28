@@ -31,6 +31,30 @@ describe("manifest checks (spec §12.2)", () => {
     expect(check({ category: "widget", description: null, author: null, $schema: null }, rest)).toEqual({ findings: [], permissions: [] });
   });
 
+  it.each([
+    ["*", true],
+    [">=0.9.0", true],
+    ["^0.9.0 || ^1.0.0", true],
+    ["^1.0.0", false],
+    [">=1.0.0-rc.1", false],
+    ["^1.2.0", false],
+  ])("warns when a paid plugin's engines.notcho %s allows a host that doesn't check licenses: %s", (range, warns) => {
+    const license = { marketplace: "market.notchonotcho.dev" };
+    expect(messages({ license, engines: { notcho: range } })).toEqual(
+      warns
+        ? [
+            `warning: engines.notcho \`${range}\` allows notcho older than 1.0.0, which runs a paid plugin without checking its license: require ^1.0.0 or later`,
+          ]
+        : [],
+    );
+    // A free plugin may run anywhere, and a range that doesn't read is an error already.
+    expect(messages({ engines: { notcho: range } })).toEqual([]);
+    expect(messages({ license, engines: { notcho: "nope" } })).toEqual([
+      "error: engines.notcho: `nope` is not a semver range such as ^1.0.0",
+    ]);
+    expect(messages({ license, engines: {} })).toEqual(["error: engines.notcho is required"]);
+  });
+
   it("puts every finding on notcho.json", () => {
     expect(check({ name: "" }).findings).toEqual([{ level: "error", file: "notcho.json", message: "name: a name is 1 to 40 characters" }]);
   });

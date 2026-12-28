@@ -382,3 +382,21 @@ fn a_refresh_request_is_signed_by_the_device_key() {
         Err(LicenseError::Unread(Unread::Malformed(_)))
     ));
 }
+
+#[test]
+fn each_state_has_the_name_hosts_show_it_by() {
+    let names = [
+        (LicenseState::Trial { until: 1 }, "trial"),
+        (LicenseState::Licensed { until: None }, "licensed"),
+        (LicenseState::Grace { until: 1 }, "grace"),
+        (LicenseState::Missing, "missing"),
+        (LicenseState::Expired, "expired"),
+        (LicenseState::Revoked, "revoked"),
+        (LicenseState::WrongDevice, "wrong-device"),
+        (LicenseState::OutOfRange, "out-of-range"),
+        (LicenseState::Invalid(LicenseError::BadSignature), "invalid"),
+    ];
+    for (state, name) in names {
+        assert_eq!(state.name(), name, "{state:?}");
+    }
+}

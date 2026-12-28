@@ -34,6 +34,10 @@ pub struct InstalledPlugin {
     pub from: Option<String>,
     /// The key that signed it was revoked (ADR 0031); an older core's list leaves it out.
     pub revoked: bool,
+    /// A marketplace blocked its version (ADR 0031); an older core's list leaves it out.
+    pub blocked: bool,
+    /// A paid plugin's license state as the core names it (ADR 0033); `None` for a free plugin.
+    pub license: Option<String>,
 }
 
 impl InstalledPlugin {
@@ -49,6 +53,10 @@ impl InstalledPlugin {
             let list = plugin.get(key)?.as_array()?;
             list.iter().map(|p| p.as_str().map(str::to_owned)).collect()
         };
+        let flag = |key: &str| match plugin.get(key) {
+            None => Some(false),
+            Some(value) => value.as_bool(),
+        };
         let optional = |key: &str| match plugin.get(key) {
             None | Some(Value::Null) => Some(None),
             Some(value) => value.as_str().map(|text| Some(text.to_owned())),
@@ -62,10 +70,9 @@ impl InstalledPlugin {
             granted: names("granted")?,
             error: optional("error")?,
             from: optional("from")?,
-            revoked: match plugin.get("revoked") {
-                None => false,
-                Some(value) => value.as_bool()?,
-            },
+            revoked: flag("revoked")?,
+            blocked: flag("blocked")?,
+            license: optional("license")?,
         })
     }
 
@@ -518,9 +525,33 @@ impl SettingsPane {
     }
 }
 
+/// A paid plugin's license `state` (ADR 0033): a note while it lets the plugin run, else an error;
+/// `None` for a state this host doesn't know.
+fn license_row(state: &str, text: &HostText) -> Option<Row> {
+    let (kind, message) = match state {
+        "trial" => (RowKind::Text, Message::new("settings-license-trial")),
+        "licensed" => (RowKind::Text, Message::new("settings-license-licensed")),
+        "grace" => (RowKind::Text, Message::new("settings-license-grace")),
+        "missing" => (RowKind::Error, Message::new("settings-license-missing")),
+        "expired" => (RowKind::Error, Message::new("settings-license-expired")),
+        "revoked" => (RowKind::Error, Message::new("settings-license-revoked")),
+        "wrong-device" => (
+            RowKind::Error,
+            Message::new("settings-license-wrong-device"),
+        ),
+        "out-of-range" => (
+            RowKind::Error,
+            Message::new("settings-license-out-of-range"),
+        ),
+        "invalid" => (RowKind::Error, Message::new("settings-license-invalid")),
+        _ => return None,
+    };
+    Some(Row::new(kind, text.render(&message), true))
+}
+
 /// A plugin's toggle, its id and version, a checkbox per permission it asks for, ticked when
-/// granted, its last error with Re-enable, a warning when its key was
-/// revoked, its `moves` up and down the order, and Uninstall… when
+/// granted, its last error with Re-enable, a warning when its key was revoked or its version
+/// blocked, its license state, its `moves` up and down the order, and Uninstall… when
 /// the app `uninstalls`. A guest's plugin names its app, where its permissions change, and lists
 /// those granted read-only.
 fn plugin_rows(
@@ -569,6 +600,16 @@ fn plugin_rows(
     }
     if plugin.revoked {
         rows.push(Row::new(RowKind::Error, text.say("settings-revoked"), true));
+    }
+    if plugin.blocked {
+        rows.push(Row::new(RowKind::Error, text.say("settings-blocked"), true));
+    }
+    if let Some(row) = plugin
+        .license
+        .as_deref()
+        .and_then(|state| license_row(state, text))
+    {
+        rows.push(row);
     }
     let name = || plugin.name.clone();
     let moves = moves.into_iter().zip([

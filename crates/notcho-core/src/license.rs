@@ -244,6 +244,22 @@ impl LicenseState {
         }
     }
 
+    /// Its name in the plugin list hosts show (Settings, spec §15.6).
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Trial { .. } => "trial",
+            Self::Licensed { .. } => "licensed",
+            Self::Grace { .. } => "grace",
+            Self::Missing => "missing",
+            Self::Expired => "expired",
+            Self::Revoked => "revoked",
+            Self::WrongDevice => "wrong-device",
+            Self::OutOfRange => "out-of-range",
+            Self::Invalid(_) => "invalid",
+        }
+    }
+
     /// Whether the plugin may run.
     #[must_use]
     pub fn runs(&self) -> bool {

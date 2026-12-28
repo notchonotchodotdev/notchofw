@@ -15,6 +15,8 @@ const MAX_ID_CHARS = 128;
 const MAX_NAME_CHARS = 40;
 const RESERVED_ID_PREFIXES = ["dev.notchonotcho.", "com.apple."];
 const MAX_BUNDLE_ID_CHARS = 155;
+/** The first notcho that checks a paid plugin's license (ADR 0033 §4). */
+const LICENSE_HOST = "1.0.0";
 /** The oldest macOS notcho runs on (spec §15.7). */
 const MINIMUM_MACOS = 14;
 const APP_CATEGORIES = schema.$defs.AppCategory.enum;
@@ -175,6 +177,11 @@ export function checkManifest(text: string): ManifestCheck {
   const enginesRange = enginesSection && stringField("engines.notcho", enginesSection.notcho, true);
   if (enginesRange !== undefined && semver.validRange(enginesRange) === null)
     error("engines.notcho", `\`${enginesRange}\` is not a semver range such as ^1.0.0`);
+  // The CLI's alone (ADR 0033 §4): a host older than LICENSE_HOST doesn't know `license`, so it runs the plugin free.
+  else if (marketplace !== undefined && enginesRange !== undefined && !semver.subset(enginesRange, `>=${LICENSE_HOST}-0`))
+    warn(
+      `engines.notcho \`${enginesRange}\` allows notcho older than ${LICENSE_HOST}, which runs a paid plugin without checking its license: require ^${LICENSE_HOST} or later`,
+    );
 
   const permissions = checkPermissions(manifest.permissions, error, unknown);
   if (category === "alert" && permissions && !permissions.includes("notch.alert")) {

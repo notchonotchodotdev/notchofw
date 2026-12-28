@@ -56,6 +56,16 @@ settings-no-plugins = No plugins installed
 settings-uninstall = Uninstall…
 settings-re-enable = Re-enable
 settings-revoked = The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.
+settings-blocked = The marketplace blocked this version. Update it, or uninstall it.
+settings-license-trial = Trial
+settings-license-licensed = Licensed
+settings-license-grace = Licensed; the subscription's renewal is pending
+settings-license-missing = Needs a license: there is none on this device
+settings-license-expired = Its license has expired
+settings-license-revoked = Its license was revoked
+settings-license-wrong-device = Its license is for another device
+settings-license-out-of-range = Its license doesn't cover this version
+settings-license-invalid = Its license isn't valid
 settings-move-up = Move up
 settings-move-down = Move down
 # What a screen reader says for Move up and Move down: the plugin's name.

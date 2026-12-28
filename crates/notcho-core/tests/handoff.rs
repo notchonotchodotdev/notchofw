@@ -638,4 +638,45 @@ mod signed_packages {
         );
         assert!(SignedPackages::default().verify(b"not a zip").is_err());
     }
+
+    #[test]
+    fn a_version_a_marketplace_blocked_is_refused_even_in_developer_mode() {
+        let blocked = notcho_core::catalog::block(
+            &DeveloperKey::from_seed([9; 32]),
+            "com.example.weather",
+            "1.0.0",
+            "malware",
+        );
+        let trust = SignedPackages {
+            blocks: vec![blocked],
+            ..SignedPackages::default()
+        };
+        assert_eq!(
+            trust.blocked("com.example.weather", "1.0.0").as_deref(),
+            Some("malware")
+        );
+        assert_eq!(trust.blocked("com.example.weather", "1.0.1"), None);
+        assert_eq!(trust.blocked("com.example.other", "1.0.0"), None);
+        let why = "com.example.app's plugin wasn't hosted: the marketplace blocked version 1.0.0 (malware)";
+        let signed = signed(&manifest("^1.0.0", 1), None);
+        let (host, guest) = (app("1.1.0"), app("1.0.0"));
+        assert_eq!(
+            refused(admit(&host, &guest, &signed, &trust, true, &free)),
+            why
+        );
+        // Nor does a newer guest make the host step down for it.
+        assert_eq!(
+            refused(admit(&guest, &host, &signed, &trust, false, &free)),
+            why
+        );
+        let unsigned = package(&manifest("^1.0.0", 1));
+        assert_eq!(
+            refused(admit(&host, &guest, &unsigned, &trust, true, &free)),
+            why
+        );
+        assert_eq!(
+            UnsignedPackages.blocked("com.example.weather", "1.0.0"),
+            None
+        );
+    }
 }

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use notcho_core::actor::{Input, Logic};
+use notcho_core::catalog::{Block, block};
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::feed::{FEED_LIMIT, FeedFile, Release, sign_feed};
@@ -177,8 +178,16 @@ fn rig_held(installed: Installed, held: bool) -> Rig {
 
 /// A rig whose core is `held` as a guest app's, and checks feeds only when `wired`.
 fn rig_with(installed: Installed, held: bool, wired: bool) -> Rig {
+    rig_blocking(installed, held, wired, &[])
+}
+
+/// `rig_with` whose registry keeps the marketplaces' `blocks`.
+fn rig_blocking(installed: Installed, held: bool, wired: bool, blocks: &[Block]) -> Rig {
     let files = Arc::new(MemoryPluginFiles::default());
     let mut stored = Entries::new();
+    if !blocks.is_empty() {
+        stored.insert("#blocks".to_owned(), serde_json::to_value(blocks).unwrap());
+    }
     for (manifest, pinned) in installed {
         let id = manifest["id"].as_str().unwrap();
         let package = Package {
@@ -661,6 +670,26 @@ fn nothing_is_downloaded_when_no_newer_version_runs_here() {
     checked(&mut rig, feed_of(&[release("1.0.0", &package), later], 1));
     assert_eq!(rig.requests().len(), 1);
     assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn a_blocked_version_is_skipped_for_the_newest_one_not_blocked() {
+    let installed = [
+        (manifest(A, "1.0.0", Some(FEED)), Some(1)),
+        (manifest(B, "1.0.0", None), Some(1)),
+    ];
+    let blocked = [block(&key(9), A, ">=1.2.0", "malware")];
+    let mut rig = rig_blocking(&installed, false, true, &blocked);
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    let allowed = release("1.1.0", &package);
+    let newest = release("1.2.0", &package);
+    checked(&mut rig, feed_of(&[allowed.clone(), newest.clone()], 1));
+    assert_eq!(rig.urls()[1], allowed.url);
+
+    // Only blocked versions above the installed one: nothing is downloaded.
+    let mut rig = rig_blocking(&installed, false, true, &blocked);
+    checked(&mut rig, feed_of(&[newest], 1));
+    assert_eq!(rig.requests().len(), 1);
 }
 
 #[test]

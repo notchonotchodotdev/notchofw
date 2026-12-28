@@ -1362,7 +1362,7 @@ fn the_host_hears_the_installed_plugins_at_start_and_each_change() {
         reported_plugins(&host),
         [json!([{
             "id": PLUGIN, "name": "Hello", "version": "1.0.0", "enabled": true,
-            "requested": [], "granted": [], "error": null, "revoked": false
+            "requested": [], "granted": [], "error": null, "revoked": false, "blocked": false
         }])]
     );
     // Neither changes the plugins, so the host isn't told again.

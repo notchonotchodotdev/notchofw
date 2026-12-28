@@ -17,6 +17,8 @@ fn plugin(id: &str, name: &str, enabled: bool) -> InstalledPlugin {
         error: None,
         from: None,
         revoked: false,
+        blocked: false,
+        license: None,
     }
 }
 

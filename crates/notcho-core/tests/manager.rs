@@ -2135,6 +2135,8 @@ fn the_installed_plugins_say_what_settings_shows() {
                 error: None,
                 from: None,
                 revoked: false,
+                blocked: false,
+                license: None,
             },
             InstalledPlugin {
                 id: OTHER.to_owned(),
@@ -2146,6 +2148,8 @@ fn the_installed_plugins_say_what_settings_shows() {
                 error: None,
                 from: None,
                 revoked: false,
+                blocked: false,
+                license: None,
             },
         ]
     );
@@ -2159,7 +2163,7 @@ fn the_installed_plugins_serialize_as_the_host_reads_them() {
         json!([{
             "id": ID, "name": "Focus", "version": "1.0.0", "enabled": true,
             "requested": ["clipboard.read"], "granted": ["clipboard.read"], "error": null,
-            "revoked": false
+            "revoked": false, "blocked": false
         }])
     );
 }
@@ -2572,6 +2576,8 @@ mod blocked {
         let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
         assert!(!plugin.enabled, "disabled");
         assert!(!plugin.revoked, "its key isn't revoked");
+        assert!(plugin.blocked, "and flagged in Settings");
+        assert_eq!(serde_json::to_value(&plugin).unwrap()["blocked"], true);
         assert!(
             effects.contains(&Effect::Stopped(ID.to_owned())),
             "{effects:?}"
@@ -2615,9 +2621,16 @@ mod blocked {
                 .is_empty()
         );
         let enabled: Vec<_> = (rig.manager.plugins(&[]).into_iter())
-            .map(|p| (p.id, p.enabled))
+            .map(|p| (p.id, p.enabled, p.blocked))
             .collect();
-        assert!(enabled.contains(&(ID.to_owned(), true)), "{enabled:?}");
+        assert!(
+            enabled.contains(&(ID.to_owned(), true, false)),
+            "{enabled:?}"
+        );
+        assert!(
+            enabled.contains(&(OTHER.to_owned(), false, true)),
+            "{enabled:?}"
+        );
     }
 
     #[test]
@@ -2626,6 +2639,18 @@ mod blocked {
         rig.launch();
         assert!(rig.block(block(&key(9), ID, "*", "malware")).is_err());
         assert!(rig.manager.plugins(&[])[0].enabled);
+    }
+
+    #[test]
+    fn a_guest_s_plugin_at_a_blocked_version_is_flagged_too() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        let store = Arc::new(MemoryKvStore::default());
+        rig.host_guest(guest("1.0.0", &store)).unwrap();
+        rig.block(block(&key(9), GUEST, "1.0.0", "malware"))
+            .unwrap();
+        let listed = rig.manager.plugins(&[]);
+        assert!(listed[0].blocked, "{listed:?}");
     }
 
     #[test]
@@ -2796,6 +2821,9 @@ mod licensed {
         );
         assert_eq!(rig.manager.license(ID), Some(LicenseState::Missing));
         assert_eq!(rig.entry(ID), Some((true, None)), "still enabled");
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert_eq!(plugin.license, Some("missing"), "for Settings");
+        assert_eq!(serde_json::to_value(&plugin).unwrap()["license"], "missing");
     }
 
     #[test]
@@ -2992,6 +3020,8 @@ mod licensed {
         );
         assert_eq!(rig.manager.license(GUEST), Some(LicenseState::Missing));
         assert_eq!(rig.manager.license("com.example.none"), None);
+        let listed = rig.manager.plugins(&[]);
+        assert_eq!(listed[0].license, Some("missing"), "{listed:?}");
     }
 }
 
@@ -3077,6 +3107,8 @@ fn a_guest_plugin_is_listed_from_its_app_and_its_toggle_stops_and_starts_it() {
             error: None,
             from: Some("Pomodoro".to_owned()),
             revoked: false,
+            blocked: false,
+            license: None,
         },
         "first, as the user ordered it"
     );

@@ -16,16 +16,23 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
     public let from: String?
     /// The key that signed it was revoked (ADR 0031); an older core's list leaves it out.
     public let revoked: Bool
+    /// A marketplace blocked its version (ADR 0031); an older core's list leaves it out.
+    public let blocked: Bool
+    /// A paid plugin's license state as the core names it (ADR 0033); `nil` for a free plugin.
+    public let license: String?
 
     public init(
         id: String, name: String, version: String, enabled: Bool, requested: [String], granted: [String], error: String?,
-        from: String? = nil, revoked: Bool = false
+        from: String? = nil, revoked: Bool = false, blocked: Bool = false, license: String? = nil
     ) {
         (self.id, self.name, self.version, self.enabled) = (id, name, version, enabled)
         (self.requested, self.granted, self.error, self.from, self.revoked) = (requested, granted, error, from, revoked)
+        (self.blocked, self.license) = (blocked, license)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, version, enabled, requested, granted, error, from, revoked }
+    private enum CodingKeys: String, CodingKey {
+        case id, name, version, enabled, requested, granted, error, from, revoked, blocked, license
+    }
 
     public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,19 +41,42 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
             version: keys.decode(String.self, forKey: .version), enabled: keys.decode(Bool.self, forKey: .enabled),
             requested: keys.decode([String].self, forKey: .requested), granted: keys.decode([String].self, forKey: .granted),
             error: keys.decodeIfPresent(String.self, forKey: .error), from: keys.decodeIfPresent(String.self, forKey: .from),
-            revoked: keys.decodeIfPresent(Bool.self, forKey: .revoked) ?? false)
+            revoked: keys.decodeIfPresent(Bool.self, forKey: .revoked) ?? false,
+            blocked: keys.decodeIfPresent(Bool.self, forKey: .blocked) ?? false,
+            license: keys.decodeIfPresent(String.self, forKey: .license))
     }
 
     /// Shown under a guest app's plugin in Settings: where it comes from.
     public var source: String? { from.map { String(localized: "from \($0)", bundle: .module) } }
 
-    /// Shown in Settings beside Uninstall… for a plugin whose key was revoked.
+    /// Shown in Settings beside Uninstall… for a plugin whose key was revoked or whose version was blocked.
     public var warning: String? {
-        revoked
-            ? String(
-                localized:
-                    "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.",
-                bundle: .module) : nil
+        let warnings = [
+            revoked
+                ? String(
+                    localized:
+                        "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.",
+                    bundle: .module) : nil,
+            blocked ? String(localized: "The marketplace blocked this version. Update it, or uninstall it.", bundle: .module) : nil,
+        ].compactMap { $0 }
+        return warnings.isEmpty ? nil : warnings.joined(separator: "\n")
+    }
+
+    /// A paid plugin's license state for Settings, and whether it lets the plugin run; `nil` for a free plugin or a
+    /// state this host doesn't know.
+    public var licenseStatus: (text: String, runs: Bool)? {
+        switch license {
+        case "trial": (String(localized: "Trial", bundle: .module), true)
+        case "licensed": (String(localized: "Licensed", bundle: .module), true)
+        case "grace": (String(localized: "Licensed; the subscription's renewal is pending", bundle: .module), true)
+        case "missing": (String(localized: "Needs a license: there is none on this device", bundle: .module), false)
+        case "expired": (String(localized: "Its license has expired", bundle: .module), false)
+        case "revoked": (String(localized: "Its license was revoked", bundle: .module), false)
+        case "wrong-device": (String(localized: "Its license is for another device", bundle: .module), false)
+        case "out-of-range": (String(localized: "Its license doesn't cover this version", bundle: .module), false)
+        case "invalid": (String(localized: "Its license isn't valid", bundle: .module), false)
+        default: nil
+        }
     }
 
     /// The core's JSON array, highest priority first; `nil` when it doesn't parse.

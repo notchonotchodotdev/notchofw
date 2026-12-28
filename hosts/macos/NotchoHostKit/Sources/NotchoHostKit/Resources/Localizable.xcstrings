@@ -191,6 +191,56 @@
         }
       }
     },
+    "Its license doesn't cover this version" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its license doesn't cover this version"
+          }
+        }
+      }
+    },
+    "Its license has expired" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its license has expired"
+          }
+        }
+      }
+    },
+    "Its license is for another device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its license is for another device"
+          }
+        }
+      }
+    },
+    "Its license isn't valid" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its license isn't valid"
+          }
+        }
+      }
+    },
+    "Its license was revoked" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its license was revoked"
+          }
+        }
+      }
+    },
     "Keep its own data" : {
       "localizations" : {
         "en" : {
@@ -221,12 +271,42 @@
         }
       }
     },
+    "Licensed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Licensed"
+          }
+        }
+      }
+    },
+    "Licensed; the subscription's renewal is pending" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Licensed; the subscription's renewal is pending"
+          }
+        }
+      }
+    },
     "Lowest %@, highest %@, last %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lowest %@, highest %@, last %@"
+          }
+        }
+      }
+    },
+    "Needs a license: there is none on this device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs a license: there is none on this device"
           }
         }
       }
@@ -431,6 +511,16 @@
         }
       }
     },
+    "The marketplace blocked this version. Update it, or uninstall it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The marketplace blocked this version. Update it, or uninstall it."
+          }
+        }
+      }
+    },
     "This replaces the installed plugin and keeps its data. " : {
       "localizations" : {
         "en" : {
@@ -447,6 +537,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This version is older than the installed one, which it replaces. "
+          }
+        }
+      }
+    },
+    "Trial" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trial"
           }
         }
       }

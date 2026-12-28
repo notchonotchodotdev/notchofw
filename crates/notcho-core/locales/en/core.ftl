@@ -113,6 +113,7 @@ handoff-notcho-hosts = another notcho draws the notch, so this one's plugins are
 handoff-unsigned = { $app }'s plugin isn't signed; notcho hosts unsigned plugins only in Developer Mode
 handoff-refused = { $app }'s plugin wasn't hosted: { $reason }
 handoff-signature = its signature doesn't verify: { $error }
+handoff-blocked = the marketplace blocked version { $version } ({ $reason })
 handoff-taken = { $plugin } already runs here from { $source }, so { $app }'s copy isn't shown
 handoff-invalid = its handoff message is invalid
 handoff-channel = the handoff channel didn't start: { $error }

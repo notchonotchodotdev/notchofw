@@ -529,6 +529,7 @@ impl Shared {
         let trust = SignedPackages {
             revoked: driver.manager().registry().revoked(),
             marketplaces: driver.manager().marketplaces().to_vec(),
+            blocks: driver.manager().registry().blocks().to_vec(),
         };
         let developer = driver.settings().developer_connection;
         let mut guests = lock(&self.guests);

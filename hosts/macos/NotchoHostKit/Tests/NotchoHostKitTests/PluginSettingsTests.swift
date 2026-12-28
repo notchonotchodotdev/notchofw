@@ -55,9 +55,47 @@ private func model() -> (PluginsSettingsModel, () -> [CoreCommand]) {
     #expect(InstalledPlugin(id: "a", name: "A", version: "1", enabled: true, requested: [], granted: [], error: nil, revoked: true).revoked)
 }
 
+/// A plugin at a version a marketplace blocked (ADR 0031) is flagged, with the offer to uninstall it.
+@Test func aPluginAtABlockedVersionIsFlagged() {
+    let blocked = #"{"id":"dev.b","name":"B","version":"1.0.0","enabled":false,"requested":[],"granted":[],"error":null,"blocked":true}"#
+    let plugins = InstalledPlugin.list(json: "[\(weatherJSON),\(blocked)]")!
+    #expect(!plugins[0].blocked, "an older core's list leaves it out")
+    #expect(plugins[1].blocked && plugins[1].warning == "The marketplace blocked this version. Update it, or uninstall it.")
+    let both = InstalledPlugin(
+        id: "a", name: "A", version: "1", enabled: true, requested: [], granted: [], error: nil, revoked: true, blocked: true)
+    #expect(
+        both.warning
+            == "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.\nThe marketplace blocked this version. Update it, or uninstall it."
+    )
+}
+
+/// A paid plugin shows its license state (ADR 0033): a note while it runs, else an error.
+@Test(arguments: [
+    ("trial", "Trial", true), ("licensed", "Licensed", true),
+    ("grace", "Licensed; the subscription's renewal is pending", true),
+    ("missing", "Needs a license: there is none on this device", false), ("expired", "Its license has expired", false),
+    ("revoked", "Its license was revoked", false), ("wrong-device", "Its license is for another device", false),
+    ("out-of-range", "Its license doesn't cover this version", false), ("invalid", "Its license isn't valid", false),
+])
+func aPaidPluginShowsItsLicense(state: String, text: String, runs: Bool) {
+    let json = #"[{"id":"dev.p","name":"P","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"license":"\#(state)"}]"#
+    let plugin = InstalledPlugin.list(json: json)![0]
+    #expect(plugin.license == state)
+    #expect(plugin.licenseStatus?.text == text && plugin.licenseStatus?.runs == runs)
+}
+
+@Test func aFreePluginOrAStateThisHostDoesNotKnowShowsNoLicense() {
+    #expect(InstalledPlugin.list(json: "[\(weatherJSON)]")![0].licenseStatus == nil)
+    let plugin = InstalledPlugin(
+        id: "a", name: "A", version: "1", enabled: true, requested: [], granted: [], error: nil, license: "pending")
+    #expect(plugin.licenseStatus == nil)
+}
+
 @Test(arguments: [
     "", "{", "{}", #"[{"id":"x"}]"#, "null",
     #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"revoked":"yes"}]"#,
+    #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"blocked":"yes"}]"#,
+    #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"license":1}]"#,
 ])
 func aMalformedListDoesNotParse(json: String) {
     #expect(InstalledPlugin.list(json: json) == nil)

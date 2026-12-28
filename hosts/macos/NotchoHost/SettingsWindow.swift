@@ -210,6 +210,9 @@ struct PluginRow: View {
                     if manages { Button("Uninstall…") { model.askToUninstall(plugin) } }
                 }
             }
+            if let license = plugin.licenseStatus {
+                Text(verbatim: license.text).font(.caption).foregroundStyle(license.runs ? Color.secondary : Color.red)
+            }
         }
         .padding(.vertical, 4)
     }

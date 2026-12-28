@@ -23,6 +23,8 @@ fn plugin(id: &str, enabled: bool, requested: &[&str], granted: &[&str]) -> Inst
         error: None,
         from: None,
         revoked: false,
+        blocked: false,
+        license: None,
     }
 }
 
@@ -51,6 +53,14 @@ fn the_core_s_list_parses_highest_priority_first() {
     assert!(!list[1].revoked, "an older core's list leaves it out");
     let revoked = r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"revoked":true}]"#;
     assert!(InstalledPlugin::list(revoked).unwrap()[0].revoked);
+    assert!(
+        !list[1].blocked && list[1].license.is_none(),
+        "an older core's list leaves them out"
+    );
+    let flagged = r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"blocked":true,"license":"trial"}]"#;
+    let [flagged] = InstalledPlugin::list(flagged).unwrap().try_into().unwrap();
+    assert!(flagged.blocked);
+    assert_eq!(flagged.license.as_deref(), Some("trial"));
     assert_eq!(InstalledPlugin::list("[]"), Some(Vec::new()));
 }
 
@@ -64,6 +74,8 @@ fn a_list_that_doesn_t_parse_is_none() {
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[1],"granted":[]}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"error":3}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"revoked":"yes"}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"blocked":"yes"}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"license":1}]"#,
     ] {
         assert_eq!(InstalledPlugin::list(json), None, "{json}");
     }
@@ -211,6 +223,75 @@ fn a_plugin_whose_key_was_revoked_is_flagged_above_uninstall() {
         kinds(&rows[rows.len() - 1..]),
         [(&RowKind::Error, REVOKED, true)]
     );
+}
+
+const BLOCKED: &str = "The marketplace blocked this version. Update it, or uninstall it.";
+
+#[test]
+fn a_plugin_at_a_blocked_version_is_flagged_above_uninstall() {
+    let text = HostText::new(&[]);
+    let mut a = plugin("com.example.a", true, &[], &[]);
+    (a.revoked, a.blocked) = (true, true);
+    let rows = pane(vec![a]).rows(&text);
+    let id = "com.example.a".to_owned();
+    assert_eq!(
+        kinds(&plugin_part(&rows)[2..]),
+        [
+            (&RowKind::Error, REVOKED, true),
+            (&RowKind::Error, BLOCKED, true),
+            (
+                &RowKind::Button(PaneAction::Uninstall(id)),
+                "Uninstall…",
+                true
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_paid_plugin_shows_its_license_a_note_while_it_runs_else_an_error() {
+    let text = HostText::new(&[]);
+    for (state, kind, label) in [
+        ("trial", RowKind::Text, "Trial"),
+        ("licensed", RowKind::Text, "Licensed"),
+        (
+            "grace",
+            RowKind::Text,
+            "Licensed; the subscription's renewal is pending",
+        ),
+        (
+            "missing",
+            RowKind::Error,
+            "Needs a license: there is none on this device",
+        ),
+        ("expired", RowKind::Error, "Its license has expired"),
+        ("revoked", RowKind::Error, "Its license was revoked"),
+        (
+            "wrong-device",
+            RowKind::Error,
+            "Its license is for another device",
+        ),
+        (
+            "out-of-range",
+            RowKind::Error,
+            "Its license doesn't cover this version",
+        ),
+        ("invalid", RowKind::Error, "Its license isn't valid"),
+    ] {
+        let mut a = plugin("com.example.a", true, &[], &[]);
+        a.license = Some(state.to_owned());
+        let rows = pane(vec![a]).rows(&text);
+        assert_eq!(
+            kinds(&plugin_part(&rows)[2..3]),
+            [(&kind, label, true)],
+            "{state}"
+        );
+    }
+    // A state a newer core names shows nothing.
+    let mut a = plugin("com.example.a", true, &[], &[]);
+    a.license = Some("pending".to_owned());
+    let rows = pane(vec![a]).rows(&text);
+    assert_eq!(plugin_part(&rows).len(), 3, "toggle, detail and Uninstall…");
 }
 
 #[test]
