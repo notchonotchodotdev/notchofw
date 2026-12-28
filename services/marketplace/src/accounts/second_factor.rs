@@ -25,7 +25,8 @@ impl Marketplace {
         })
     }
 
-    pub async fn confirm_totp(&self, principal: &Principal, code: &str) -> Result<()> {
+    /// Turns TOTP on with a code from its secret; returns the recovery codes, shown this once.
+    pub async fn confirm_totp(&self, principal: &Principal, code: &str) -> Result<Vec<String>> {
         let account = self.current(principal).await?;
         if account.totp_enabled {
             return Err(Error::SecondFactorEnabled);
@@ -33,7 +34,64 @@ impl Marketplace {
         if account.totp_secret.is_none() {
             return Err(Error::InvalidInput("totp", "start setting up TOTP first"));
         }
-        self.use_code(&account, code, true).await
+        self.use_code(&account, code, true).await?;
+        self.recovery_codes(&account.id).await
+    }
+
+    /// New recovery codes for a fresh TOTP code, replacing the old ones; shown this once.
+    pub async fn new_recovery_codes(
+        &self,
+        principal: &Principal,
+        code: &str,
+    ) -> Result<Vec<String>> {
+        let account = self.current(principal).await?;
+        self.step_up(&account, Some(code)).await?;
+        self.recovery_codes(&account.id).await
+    }
+
+    /// [`RECOVERY_CODES`] codes of 80 random bits, as `XXXX-XXXX-XXXX-XXXX` in base32, stored by
+    /// the SHA-256 of their 16 letters and digits.
+    async fn recovery_codes(&self, account: &str) -> Result<Vec<String>> {
+        let raw: Vec<String> = (0..RECOVERY_CODES)
+            .map(|_| BASE32_NOPAD.encode(&self.ports.random.bytes(10)))
+            .collect();
+        let hashes: Vec<String> = raw.iter().map(|code| hash(code)).collect();
+        self.ports
+            .store
+            .set_recovery_codes(account, &hashes)
+            .await?;
+        Ok(raw
+            .iter()
+            .map(|code| {
+                let groups: Vec<&str> = [0, 4, 8, 12].iter().map(|&i| &code[i..i + 4]).collect();
+                groups.join("-")
+            })
+            .collect())
+    }
+
+    /// Turns TOTP off with a recovery code, using it up, for when the authenticator is lost; TOTP
+    /// can then be set up again. A wrong code counts against the account's TOTP tries.
+    pub async fn reset_totp(&self, principal: &Principal, recovery_code: &str) -> Result<()> {
+        let account = self.current(principal).await?;
+        if !account.totp_enabled {
+            return Err(Error::SecondFactorRequired);
+        }
+        self.limit_totp(&account.id)?;
+        let typed: String = recovery_code
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        if self
+            .ports
+            .store
+            .reset_totp(&account.id, &hash(&typed))
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidCode)
+        }
     }
 
     /// Checks a TOTP code (counted against the account's tries) and records its step, so it works

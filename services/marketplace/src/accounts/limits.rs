@@ -7,6 +7,10 @@ use super::*;
 const LINKS_PER_ADDRESS: u32 = 5;
 const LINKS_PER_IP: u32 = 20;
 const LINK_WINDOW: i64 = 3600;
+/// Device grants, and GitHub sign-in states, per connecting IP an hour: anyone can start one, so
+/// the tables can't be filled without limit.
+const STARTS_PER_IP: u32 = 30;
+const START_WINDOW: i64 = 3600;
 /// TOTP codes checked per account in 15 minutes. Every check counts, right or wrong, so guesses
 /// sent at the same time can't slip past the count.
 const TOTP_TRIES: u32 = 10;
@@ -40,6 +44,11 @@ impl Marketplace {
     pub(super) fn limit_link(&self, email: &str, ip: &str) -> Result<()> {
         self.limit(&format!("link-ip:{ip}"), LINKS_PER_IP, LINK_WINDOW)?;
         self.limit(&format!("link:{email}"), LINKS_PER_ADDRESS, LINK_WINDOW)
+    }
+
+    /// Counts a sign-in started from `ip`: `what` is `device` or `github`.
+    pub(super) fn limit_start(&self, what: &str, ip: &str) -> Result<()> {
+        self.limit(&format!("{what}-ip:{ip}"), STARTS_PER_IP, START_WINDOW)
     }
 
     pub(super) fn limit_totp(&self, account: &str) -> Result<()> {

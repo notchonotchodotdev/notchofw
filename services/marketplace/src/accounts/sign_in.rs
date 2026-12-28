@@ -27,8 +27,9 @@ impl Marketplace {
         self.session(&account.id).await
     }
 
-    /// Where to send the browser to sign in with GitHub.
-    pub async fn github_sign_in_url(&self) -> Result<String> {
+    /// Where to send the browser to sign in with GitHub, asked for from `ip`.
+    pub async fn github_sign_in_url(&self, ip: &str) -> Result<String> {
+        self.limit_start("github", ip)?;
         let state = self
             .put_secret(SecretKind::OAuthState, "", OAUTH_STATE_SECONDS)
             .await?;

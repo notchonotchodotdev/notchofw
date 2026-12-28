@@ -403,7 +403,7 @@ async fn totp_is_set_up_by_confirming_a_code() {
 async fn an_account_without_an_email_is_labelled_by_its_id() {
     let world = World::new();
     world.github.add("c1", 7, "ada", None);
-    let url = world.market.github_sign_in_url().await.unwrap();
+    let url = world.market.github_sign_in_url(support::IP).await.unwrap();
     let state = url.split_once("state=").unwrap().1;
     let principal = world
         .principal(&world.market.sign_in_with_github("c1", state).await.unwrap())

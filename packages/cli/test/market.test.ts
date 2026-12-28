@@ -46,14 +46,17 @@ function world({
 
 type World = ReturnType<typeof world>;
 
-/** Runs `promise` to the end, firing each timer it waits on; returns its result and the waits, in ms. */
+/** Runs `promise` to the end, firing each timer it waits on, the clock moving on by its wait; returns its result and the waits, in ms. */
 async function settle(fake: World, promise: Promise<number>): Promise<{ code: number; waits: number[] }> {
   let code: number | undefined;
   void promise.then((value) => (code = value));
   const waits: number[] = [];
   while (code === undefined) {
     await new Promise((resolve) => setImmediate(resolve));
-    for (const timer of fake.timers) waits.push(timer.ms);
+    for (const timer of fake.timers) {
+      waits.push(timer.ms);
+      fake.clock.now += timer.ms;
+    }
     fake.tick();
   }
   return { code, waits };
@@ -131,6 +134,9 @@ describe("notcho login (RFC 8628)", () => {
   it.each([
     ["missing", undefined],
     ["not a number", "soon"],
+    ["0", 0],
+    ["below a second", 0.5],
+    ["negative", -3],
   ])("waits 5 seconds when the interval is %s", async (_, interval) => {
     const fake = world({ answers: [json(200, { ...STARTED, interval }), json(200, { access_token: "t" })] });
     expect((await login(fake)).waits).toEqual([5000]);
@@ -147,6 +153,41 @@ describe("notcho login (RFC 8628)", () => {
       ],
     });
     expect((await login(fake)).waits).toEqual([5000, 10000, 15000]);
+  });
+
+  it("waits a 1-second interval as given", async () => {
+    const fake = world({ answers: [json(200, { ...STARTED, interval: 1 }), json(200, { access_token: "t" })] });
+    expect((await login(fake)).waits).toEqual([1000]);
+  });
+
+  it("gives up once the code has expired, without asking again", async () => {
+    const pending = json(400, { error: "authorization_pending" });
+    const fake = world({ answers: [json(200, { ...STARTED, expires_in: 12 }), pending, pending, pending] });
+    const { code, waits } = await login(fake);
+    expect(code).toBe(EXIT.failure);
+    // Polls at 5 and 10 seconds; the wait to 15 passes the 12-second expiry.
+    expect(waits).toEqual([5000, 5000, 5000]);
+    expect(fake.requests).toHaveLength(3);
+    expect(fake.err).toEqual(["notcho login: the code expired before it was approved: run notcho login again"]);
+  });
+
+  it("polls right up to the expiry", async () => {
+    const pending = json(400, { error: "authorization_pending" });
+    const fake = world({ answers: [json(200, { ...STARTED, expires_in: 10 }), pending, json(200, { access_token: "t" })] });
+    expect(await login(fake)).toEqual({ code: EXIT.ok, waits: [5000, 5000] });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["not a number", "soon"],
+    ["0", 0],
+  ])("gives up after 10 minutes when expires_in is %s", async (_, expires) => {
+    const pending = json(400, { error: "authorization_pending" });
+    const fake = world({ answers: [json(200, { ...STARTED, expires_in: expires }), ...Array(200).fill(pending)] });
+    const { code, waits } = await login(fake);
+    expect(code).toBe(EXIT.failure);
+    expect(fake.requests).toHaveLength(1 + 120);
+    expect(waits).toHaveLength(121);
   });
 
   it.each([

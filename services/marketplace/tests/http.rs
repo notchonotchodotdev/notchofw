@@ -11,7 +11,7 @@ use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use notcho_core::signature::{DeveloperKey, sign_account_link};
 use notcho_marketplace::accounts::{DEVICE_GRANT, Error};
-use notcho_marketplace::http::router;
+use notcho_marketplace::http::{TrustedProxies, router};
 use serde_json::{Value, json};
 use support::{BrokenStore, World};
 use tower::ServiceExt;
@@ -433,10 +433,68 @@ async fn the_profile_domain_and_totp_routes() {
             Some(json!({ "code": code })),
         )
         .await;
-    assert_eq!(confirmed.status, StatusCode::NO_CONTENT);
+    // Turning TOTP on answers with the recovery codes, shown this once.
+    assert_eq!(confirmed.status, StatusCode::OK);
+    assert_eq!(
+        confirmed.body["recovery_codes"].as_array().unwrap().len(),
+        10
+    );
     let profile = api.call(Method::GET, "/v1/account", s, None).await;
     assert_eq!(profile.body["domain_verified"], true);
     assert_eq!(profile.body["second_factor"], true);
+}
+
+#[tokio::test]
+async fn recovery_codes_are_replaced_with_a_totp_code_and_one_turns_totp_off() {
+    let api = Api::new();
+    let (session, secret, old) = api.world.developer_with_codes("ada@example.com").await;
+    let s = Some(session.as_str());
+    let wrong = api
+        .call(
+            Method::POST,
+            "/v1/account/totp/recovery",
+            s,
+            Some(json!({ "code": "000000" })),
+        )
+        .await;
+    assert_eq!(
+        (wrong.status, error(&wrong)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    let made = api
+        .call(
+            Method::POST,
+            "/v1/account/totp/recovery",
+            s,
+            Some(json!({ "code": api.world.code(&secret) })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::OK);
+    let new: Vec<String> = serde_json::from_value(made.body["recovery_codes"].clone()).unwrap();
+    assert_eq!(new.len(), 10);
+    let stale = api
+        .call(
+            Method::POST,
+            "/v1/account/totp/reset",
+            s,
+            Some(json!({ "recovery_code": old[0] })),
+        )
+        .await;
+    assert_eq!(
+        (stale.status, error(&stale)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    let reset = api
+        .call(
+            Method::POST,
+            "/v1/account/totp/reset",
+            s,
+            Some(json!({ "recovery_code": new[0] })),
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::NO_CONTENT);
+    let profile = api.call(Method::GET, "/v1/account", s, None).await;
+    assert_eq!(profile.body["second_factor"], false);
 }
 
 #[tokio::test]
@@ -656,6 +714,193 @@ fn sign_in_from(ip: &str, email: &str) -> Request<Body> {
         .extensions_mut()
         .insert(axum::extract::ConnectInfo(address));
     request
+}
+
+/// A request from `peer` through the trusted proxies `proxies`, with these `X-Forwarded-For`
+/// headers.
+fn through(
+    mut request: Request<Body>,
+    peer: &str,
+    proxies: &str,
+    forwarded: &[&str],
+) -> Request<Body> {
+    let address: std::net::SocketAddr = format!("{peer}:4000").parse().unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(address));
+    request
+        .extensions_mut()
+        .insert(TrustedProxies::parse(proxies).unwrap());
+    for hop in forwarded {
+        request
+            .headers_mut()
+            .append("x-forwarded-for", hop.parse().unwrap());
+    }
+    request
+}
+
+#[tokio::test]
+async fn behind_a_trusted_proxy_sign_in_links_are_limited_per_forwarded_ip() {
+    let api = Api::new();
+    for n in 0..20 {
+        let request = sign_in_from("10.0.0.1", &format!("u{n}@example.com"));
+        let request = through(
+            request,
+            "10.0.0.1",
+            "10.0.0.1",
+            &["198.51.100.7, 203.0.113.9"],
+        );
+        assert_eq!(api.send(request).await.status, StatusCode::ACCEPTED);
+    }
+    // A spoofed left-hand address doesn't make a new client.
+    let request = through(
+        sign_in_from("10.0.0.1", "ada@example.com"),
+        "10.0.0.1",
+        "10.0.0.1",
+        &["192.0.2.50, 203.0.113.9"],
+    );
+    let refused = api.send(request).await;
+    assert_eq!(
+        (refused.status, error(&refused)),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    // Another client behind the same proxy isn't held back.
+    let request = through(
+        sign_in_from("10.0.0.1", "ada@example.com"),
+        "10.0.0.1",
+        "10.0.0.1",
+        &["203.0.113.10"],
+    );
+    assert_eq!(api.send(request).await.status, StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn a_forwarded_ip_from_an_untrusted_peer_is_ignored() {
+    let api = Api::new();
+    for n in 0..20 {
+        let forwarded = format!("203.0.113.{n}");
+        let request = through(
+            sign_in_from("192.0.2.1", &format!("u{n}@example.com")),
+            "192.0.2.1",
+            "10.0.0.1",
+            &[&forwarded],
+        );
+        assert_eq!(api.send(request).await.status, StatusCode::ACCEPTED);
+    }
+    let refused = api.send(sign_in_from("192.0.2.1", "ada@example.com")).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[test]
+fn trusted_proxies_are_comma_separated_ip_addresses() {
+    assert_eq!(TrustedProxies::parse(""), Ok(TrustedProxies::default()));
+    assert_eq!(TrustedProxies::parse(" , "), Ok(TrustedProxies::default()));
+    let two = TrustedProxies::parse(" 10.0.0.1 , ::1 ").unwrap();
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    let none = axum::http::HeaderMap::new();
+    assert_eq!(two.client(ip("::1"), &none), ip("::1"));
+    for bad in ["10.0.0.1,proxy", "10.0.0.0/8", "10.0.0.1:80"] {
+        let wrong = bad.split(',').next_back().unwrap();
+        assert_eq!(
+            TrustedProxies::parse(bad),
+            Err(format!("MARKET_TRUSTED_PROXY: {wrong} isn't an IP address"))
+        );
+    }
+}
+
+#[test]
+fn the_client_is_the_right_most_forwarded_address_that_isnt_a_trusted_proxy() {
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    let headers = |values: &[&[u8]]| {
+        let mut map = axum::http::HeaderMap::new();
+        for value in values {
+            map.append(
+                "x-forwarded-for",
+                axum::http::HeaderValue::from_bytes(value).unwrap(),
+            );
+        }
+        map
+    };
+    let proxies = TrustedProxies::parse("10.0.0.1, 10.0.0.2").unwrap();
+    let client = |peer: &str, values: &[&[u8]]| proxies.client(ip(peer), &headers(values));
+    // An untrusted peer is the client, whatever it forwards.
+    assert_eq!(client("192.0.2.1", &[b"203.0.113.9"]), ip("192.0.2.1"));
+    // A trusted one without the header is the client too.
+    assert_eq!(client("10.0.0.1", &[]), ip("10.0.0.1"));
+    assert_eq!(
+        client("10.0.0.1", &[b"198.51.100.1, 203.0.113.9"]),
+        ip("203.0.113.9")
+    );
+    // Trusted proxies in the chain are skipped.
+    assert_eq!(
+        client("10.0.0.1", &[b"198.51.100.1, 203.0.113.9, 10.0.0.2"]),
+        ip("203.0.113.9")
+    );
+    // Several headers read as one list, in order.
+    assert_eq!(
+        client("10.0.0.1", &[b"198.51.100.1", b"203.0.113.9"]),
+        ip("203.0.113.9")
+    );
+    // Only trusted proxies: the left-most of them.
+    assert_eq!(client("10.0.0.1", &[b"10.0.0.2"]), ip("10.0.0.2"));
+    // An entry that isn't an address stops the walk at the last trusted hop.
+    assert_eq!(client("10.0.0.1", &[b"203.0.113.9, junk"]), ip("10.0.0.1"));
+    assert_eq!(
+        client("10.0.0.1", &[b"203.0.113.9, junk, 10.0.0.2"]),
+        ip("10.0.0.2")
+    );
+    // Bytes that aren't text on the left don't hide what the proxy added on the right.
+    assert_eq!(
+        client("10.0.0.1", &[b"\xff\xfe, 203.0.113.9"]),
+        ip("203.0.113.9")
+    );
+    // IPv4 addresses mapped into IPv6 are read as IPv4.
+    assert_eq!(
+        client("::ffff:10.0.0.1", &[b"::ffff:203.0.113.9"]),
+        ip("203.0.113.9")
+    );
+}
+
+#[tokio::test]
+async fn device_grants_and_github_sign_ins_are_limited_per_connecting_ip() {
+    let api = Api::new();
+    let device = || {
+        let request = Request::post("/v1/auth/device")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("client_id=notcho-cli&scope=publish:*"))
+            .unwrap();
+        through(request, "192.0.2.1", "", &[])
+    };
+    let github = || {
+        through(
+            Request::get("/v1/auth/github").body(Body::empty()).unwrap(),
+            "192.0.2.1",
+            "",
+            &[],
+        )
+    };
+    for _ in 0..30 {
+        let started = api.send(device()).await;
+        assert_eq!(started.status, StatusCode::OK);
+        // Dropped, so the fake's few user codes don't run out.
+        let code = started.body["device_code"].as_str().unwrap();
+        let store = &api.world.store;
+        assert!(
+            store
+                .delete_device(&notcho_marketplace::accounts::hash(code))
+                .await
+                .unwrap()
+        );
+        assert_eq!(api.send(github()).await.status, StatusCode::SEE_OTHER);
+    }
+    let refused = api.send(device()).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.body, json!({ "error": "rate_limited" }));
+    let refused = api.send(github()).await;
+    assert_eq!(
+        (refused.status, error(&refused)),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
 }
 
 #[tokio::test]

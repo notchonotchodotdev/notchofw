@@ -1,6 +1,6 @@
 //! Sign-in (an emailed link or GitHub), the device grant's page for `notcho login`, and the
 //! developer's dashboard: their listings and versions with review states and reasons, TOTP set-up
-//! and API tokens.
+//! and its recovery codes, and API tokens.
 
 use std::fmt::Write as _;
 
@@ -101,8 +101,8 @@ pub(super) async fn email_link(
 }
 
 /// Starts GitHub sign-in, keeping its state in a cookie for the callback to match.
-pub(super) async fn github(State(town): Town) -> Result<Response, Failure> {
-    let to = town.listings().market().github_sign_in_url().await?;
+pub(super) async fn github(State(town): Town, ClientIp(ip): ClientIp) -> Result<Response, Failure> {
+    let to = town.listings().market().github_sign_in_url(&ip).await?;
     let state = url::Url::parse(&to)
         .ok()
         .and_then(|url| {
@@ -248,7 +248,18 @@ pub(super) async fn dashboard(
     }
     main.push_str("<h2>Two-factor sign-in</h2>\n");
     if profile.second_factor {
-        main.push_str("<p>Two-factor sign-in (TOTP) is on.</p>\n");
+        main.push_str(
+            "<p>Two-factor sign-in (TOTP) is on.</p>\n\
+             <form method=\"post\" action=\"/account/totp/recovery\">\n\
+             <label for=\"recovery-totp\">Code from your authenticator app</label>\n\
+             <input id=\"recovery-totp\" name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" required>\n\
+             <button type=\"submit\">Make new recovery codes</button>\n</form>\n\
+             <p>Lost your authenticator app? A recovery code turns two-factor sign-in off, so you can set it up again.</p>\n\
+             <form method=\"post\" action=\"/account/totp/reset\">\n\
+             <label for=\"recovery-code\">Recovery code</label>\n\
+             <input id=\"recovery-code\" name=\"recovery_code\" autocomplete=\"off\" required>\n\
+             <button type=\"submit\">Turn off two-factor sign-in</button>\n</form>\n",
+        );
     } else {
         main.push_str(
             "<p>Publishing and API tokens need two-factor sign-in (TOTP).</p>\n\
@@ -339,13 +350,55 @@ pub(super) struct CodeForm {
     code: String,
 }
 
+/// The recovery codes, shown this once.
+fn recovery_page(codes: &[String]) -> Response {
+    let mut main = "<h1>Save your recovery codes</h1>\n\
+         <p>Keep these somewhere safe. Each turns two-factor sign-in off once, if you lose your \
+         authenticator app. They aren't shown again.</p>\n<ul>\n"
+        .to_owned();
+    for code in codes {
+        let _ = writeln!(main, "<li><code>{}</code></li>", esc(code));
+    }
+    main.push_str("</ul>\n<p><a href=\"/account\">Back to your account</a></p>");
+    page(StatusCode::OK, "Save your recovery codes", &main)
+}
+
 pub(super) async fn confirm_totp(
     State(town): Town,
     Session(principal): Session,
     F(form): F<CodeForm>,
 ) -> Result<Response, Failure> {
     let market = town.listings().market();
-    market.confirm_totp(&principal, &form.code).await?;
+    Ok(recovery_page(
+        &market.confirm_totp(&principal, &form.code).await?,
+    ))
+}
+
+/// New recovery codes, with a TOTP code.
+pub(super) async fn new_recovery_codes(
+    State(town): Town,
+    Session(principal): Session,
+    F(form): F<CodeForm>,
+) -> Result<Response, Failure> {
+    let market = town.listings().market();
+    Ok(recovery_page(
+        &market.new_recovery_codes(&principal, &form.code).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+pub(super) struct RecoveryForm {
+    recovery_code: String,
+}
+
+/// Turns TOTP off with a recovery code.
+pub(super) async fn reset_totp(
+    State(town): Town,
+    Session(principal): Session,
+    F(form): F<RecoveryForm>,
+) -> Result<Response, Failure> {
+    let market = town.listings().market();
+    market.reset_totp(&principal, &form.recovery_code).await?;
     Ok(Redirect::to("/account").into_response())
 }
 

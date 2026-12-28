@@ -113,11 +113,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     });
+    // Behind a proxy, the client IP that limits count is the one it forwards.
+    let proxies = notcho_marketplace::http::TrustedProxies::parse(
+        &std::env::var("MARKET_TRUSTED_PROXY").unwrap_or_default(),
+    )?;
     let app = notcho_marketplace::http::api(community)
-        .merge(notcho_marketplace::http::payments::router(payments));
+        .merge(notcho_marketplace::http::payments::router(payments))
+        .layer(axum::Extension(proxies));
     let listener = tokio::net::TcpListener::bind(&address).await?;
     eprintln!("notcho-marketplace listening on {address}");
-    // The connection's address is what sign-in links are limited by.
+    // The connection's address is what the per-IP limits count, unless it is a trusted proxy.
     let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app).await?;
     Ok(())

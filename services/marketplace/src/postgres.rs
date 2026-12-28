@@ -57,6 +57,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "activations",
         include_str!("../migrations/0009_activations.sql"),
     ),
+    (
+        10,
+        "recovery codes",
+        include_str!("../migrations/0010_recovery_codes.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {
@@ -363,6 +368,54 @@ impl Store for PgStore {
                 .bind(secret)
                 .bind(step)
                 .bind(enable),
+            ),
+        )
+    }
+
+    fn set_recovery_codes<'a>(
+        &'a self,
+        id: &'a str,
+        hashes: &'a [String],
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(async move {
+            // The account's row lock makes two replacements at once leave one set, not both.
+            let mut tx = self.0.begin().await.map_err(store_error)?;
+            (sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .execute(&mut *tx)
+                .await)
+                .map_err(store_error)?;
+            (sqlx::query("DELETE FROM recovery_codes WHERE account_id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await)
+                .map_err(store_error)?;
+            (sqlx::query(
+                "INSERT INTO recovery_codes (account_id, hash) SELECT $1, unnest($2::text[])",
+            )
+            .bind(id)
+            .bind(hashes)
+            .execute(&mut *tx)
+            .await)
+                .map_err(store_error)?;
+            tx.commit().await.map_err(store_error)
+        })
+    }
+
+    fn reset_totp<'a>(&'a self, id: &'a str, hash: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        // A second request with the code waits for the first's delete, then finds it gone.
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "WITH used AS (DELETE FROM recovery_codes WHERE account_id = $1 AND hash = $2 \
+                     RETURNING account_id), \
+                 rest AS (DELETE FROM recovery_codes WHERE account_id IN (SELECT account_id FROM used) \
+                     AND hash <> $2) \
+                 UPDATE accounts SET totp_secret = NULL, totp_enabled = FALSE, totp_last_step = 0 \
+                 WHERE id IN (SELECT account_id FROM used)",
+                )
+                .bind(id)
+                .bind(hash),
             ),
         )
     }

@@ -10,7 +10,7 @@ use support::{SITE, World};
 async fn start(world: &World) -> DeviceStart {
     world
         .market
-        .start_device("notcho-cli", "publish:*")
+        .start_device("notcho-cli", "publish:*", support::IP)
         .await
         .unwrap()
 }
@@ -250,7 +250,7 @@ async fn bad_device_requests_get_the_rfc_errors() {
     assert_eq!(
         world
             .market
-            .start_device("other", "publish:*")
+            .start_device("other", "publish:*", support::IP)
             .await
             .unwrap_err(),
         OAuthError::InvalidClient
@@ -259,7 +259,7 @@ async fn bad_device_requests_get_the_rfc_errors() {
         assert_eq!(
             world
                 .market
-                .start_device("notcho-cli", scope)
+                .start_device("notcho-cli", scope, support::IP)
                 .await
                 .unwrap_err(),
             OAuthError::InvalidScope,
@@ -268,7 +268,11 @@ async fn bad_device_requests_get_the_rfc_errors() {
     }
     let started = world
         .market
-        .start_device("notcho-cli", " publish:com.example.focus  publish:* ")
+        .start_device(
+            "notcho-cli",
+            " publish:com.example.focus  publish:* ",
+            support::IP,
+        )
         .await
         .unwrap();
     assert_eq!(

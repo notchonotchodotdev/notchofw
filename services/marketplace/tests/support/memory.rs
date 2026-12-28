@@ -21,6 +21,8 @@ struct Data {
     tokens: Vec<Token>,
     devices: Vec<DeviceGrant>,
     keys: Vec<LinkedKey>,
+    /// TOTP recovery codes: the account and the code's hash.
+    recovery: Vec<(String, String)>,
     listings: Vec<Listing>,
     versions: Vec<ListingVersion>,
     builds: Vec<AppBuild>,
@@ -234,6 +236,34 @@ impl Store for MemoryStore {
                 a.totp_enabled |= enable;
             },
         ))
+    }
+
+    fn set_recovery_codes<'a>(
+        &'a self,
+        id: &'a str,
+        hashes: &'a [String],
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.data.lock().unwrap();
+        data.recovery.retain(|(account, _)| account != id);
+        data.recovery
+            .extend(hashes.iter().map(|h| (id.to_owned(), h.clone())));
+        ready(Ok(()))
+    }
+
+    fn reset_totp<'a>(&'a self, id: &'a str, hash: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.data.lock().unwrap();
+        let before = data.recovery.len();
+        data.recovery
+            .retain(|(account, h)| account != id || h != hash);
+        if data.recovery.len() == before {
+            return ready(Ok(false));
+        }
+        data.recovery.retain(|(account, _)| account != id);
+        let account = data.accounts.iter_mut().find(|a| a.id == id).unwrap();
+        account.totp_secret = None;
+        account.totp_enabled = false;
+        account.totp_last_step = 0;
+        ready(Ok(true))
     }
 
     fn account<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Account>>> {
@@ -856,6 +886,16 @@ impl Store for BrokenStore {
         broken()
     }
     fn insert_key<'a>(&'a self, _: &'a LinkedKey) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn set_recovery_codes<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a [String],
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn reset_totp<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
         broken()
     }
     fn keys<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<LinkedKey>>> {

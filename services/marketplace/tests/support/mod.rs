@@ -390,6 +390,12 @@ impl World {
 
     /// Signs in `email` with TOTP set up; returns the session token and the TOTP secret.
     pub async fn developer(&self, email: &str) -> (String, Vec<u8>) {
+        let (session, secret, _) = self.developer_with_codes(email).await;
+        (session, secret)
+    }
+
+    /// [`Self::developer`], with the recovery codes setting up TOTP showed.
+    pub async fn developer_with_codes(&self, email: &str) -> (String, Vec<u8>, Vec<String>) {
         let session = self.session(email).await;
         let setup = self
             .market
@@ -400,13 +406,14 @@ impl World {
             .decode(setup.secret.as_bytes())
             .unwrap();
         let code = self.code(&secret);
-        self.market
+        let codes = self
+            .market
             .confirm_totp(&self.principal(&session).await, &code)
             .await
             .unwrap();
         // The next code must come from a later time step.
         self.clock.advance(30);
-        (session, secret)
+        (session, secret, codes)
     }
 
     /// A developer (`email`, TOTP on) with a `publish:*` token and `key` linked; returns the

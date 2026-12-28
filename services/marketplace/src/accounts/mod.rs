@@ -47,6 +47,8 @@ const TXT_PREFIX: &str = "notcho-verify=";
 const TXT_NAME: &str = "_notcho-challenge";
 const MAX_NAME_CHARS: usize = 64;
 const MAX_URL_BYTES: usize = 2048;
+/// Recovery codes made at a time (NOT-529).
+const RECOVERY_CODES: usize = 10;
 
 /// Why a request failed; [`Error::code`] is the API's stable `code`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +163,8 @@ pub enum OAuthError {
     SlowDown,
     AccessDenied,
     ExpiredToken,
+    /// Too many device grants from one IP; not one of OAuth's codes, answered with 429.
+    RateLimited,
     ServerError,
 }
 
@@ -177,6 +181,7 @@ impl OAuthError {
             Self::SlowDown => "slow_down",
             Self::AccessDenied => "access_denied",
             Self::ExpiredToken => "expired_token",
+            Self::RateLimited => "rate_limited",
             Self::ServerError => "server_error",
         }
     }

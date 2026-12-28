@@ -57,6 +57,8 @@ pub fn router(community: Arc<Community>) -> Router {
         .route("/account", get(account::dashboard))
         .route("/account/totp", post(account::begin_totp))
         .route("/account/totp/confirm", post(account::confirm_totp))
+        .route("/account/totp/recovery", post(account::new_recovery_codes))
+        .route("/account/totp/reset", post(account::reset_totp))
         .route("/account/tokens", post(account::create_token))
         .route("/account/tokens/{id}/revoke", post(account::revoke_token))
         .layer(middleware::from_fn_with_state(

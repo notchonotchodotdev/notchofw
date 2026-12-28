@@ -93,6 +93,60 @@ async fn a_malformed_address_counts_against_nothing() {
         .unwrap();
 }
 
+// Sign-in starts that need no account: device grants and GitHub states.
+
+/// Starts a device grant from `ip`, then drops it, so the fake's few user codes don't run out.
+async fn start_device(world: &World, ip: &str) -> Result<(), OAuthError> {
+    let started = world
+        .market
+        .start_device("notcho-cli", "publish:*", ip)
+        .await?;
+    let code_hash = notcho_marketplace::accounts::hash(&started.device_code);
+    assert!(world.store.delete_device(&code_hash).await.unwrap());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ip_starts_30_device_grants_an_hour() {
+    let world = World::new();
+    for _ in 0..30 {
+        start_device(&world, IP).await.unwrap();
+    }
+    assert_eq!(start_device(&world, IP).await, Err(OAuthError::RateLimited));
+    assert_eq!(OAuthError::RateLimited.code(), "rate_limited");
+    // Another IP isn't held back, and the hour ends.
+    start_device(&world, "192.0.2.2").await.unwrap();
+    world.clock.advance(3600);
+    start_device(&world, IP).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_refused_device_request_counts_against_nothing() {
+    let world = World::new();
+    for _ in 0..40 {
+        let _ = world.market.start_device("other", "publish:*", IP).await;
+        let _ = world.market.start_device("notcho-cli", "read", IP).await;
+    }
+    start_device(&world, IP).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ip_starts_30_github_sign_ins_an_hour() {
+    let world = World::new();
+    for _ in 0..30 {
+        world.market.github_sign_in_url(IP).await.unwrap();
+    }
+    assert_eq!(
+        world.market.github_sign_in_url(IP).await,
+        Err(Error::RateLimited)
+    );
+    // Device grants are counted apart.
+    start_device(&world, IP).await.unwrap();
+    world.market.github_sign_in_url("192.0.2.2").await.unwrap();
+    world.clock.advance(3600);
+    world.market.github_sign_in_url(IP).await.unwrap();
+}
+
 // TOTP.
 
 #[tokio::test]
@@ -188,7 +242,7 @@ async fn a_grant_decided_meanwhile_by_another_request_isnt_decided_again() {
     let world = World::with_store(store.clone());
     let started = world
         .market
-        .start_device("notcho-cli", "publish:*")
+        .start_device("notcho-cli", "publish:*", support::IP)
         .await
         .unwrap();
     let principal = world
@@ -296,7 +350,7 @@ async fn clean_up_deletes_expired_links_grants_and_sessions() {
     let session = world.session("bea@example.com").await;
     let started = world
         .market
-        .start_device("notcho-cli", "publish:*")
+        .start_device("notcho-cli", "publish:*", support::IP)
         .await
         .unwrap();
     assert_eq!(world.market.clean_up().await, Ok(0));

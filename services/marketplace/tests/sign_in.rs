@@ -195,7 +195,7 @@ fn store_failures_become_api_errors() {
 
 /// Starts GitHub sign-in; returns the state carried by the authorize URL.
 async fn github_state(world: &World) -> String {
-    let url = world.market.github_sign_in_url().await.unwrap();
+    let url = world.market.github_sign_in_url(support::IP).await.unwrap();
     url.split_once("state=").unwrap().1.to_owned()
 }
 

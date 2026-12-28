@@ -12,6 +12,10 @@ const CLIENT_ID = "notcho-cli";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 /** RFC 8628 §3.5: each `slow_down` adds 5 seconds to the interval. */
 const SLOW_DOWN_SECONDS = 5;
+/** RFC 8628 §3.2's defaults: an interval of 5 seconds, and the marketplace's 10-minute grant when `expires_in` is missing. */
+const POLL_SECONDS = 5;
+const EXPIRES_SECONDS = 600;
+const EXPIRED = "the code expired before it was approved: run notcho login again";
 
 /** The marketplace's origin, without a trailing `/`. */
 export function marketUrl(ports: Ports): string {
@@ -130,7 +134,11 @@ export function loginCommand(ports: Ports): Command {
       const fields = strings(started.json, "device_code", "user_code", "verification_uri", "verification_uri_complete");
       if (fields === undefined) return fail(`the marketplace didn't start signing in: ${refusal(started)}`);
       const [deviceCode, userCode, uri, complete] = fields as [string, string, string, string];
-      let interval = Number(started.json.interval) || 5;
+      // A server asking for polls under a second is read as the default, so a bad answer can't make the CLI hammer it.
+      const given = Number(started.json.interval);
+      let interval = given >= 1 ? given : POLL_SECONDS;
+      const expires = Number(started.json.expires_in);
+      const deadline = ports.now() + (expires > 0 ? expires : EXPIRES_SECONDS) * 1000;
       ports.out(`Open ${uri} and enter the code ${userCode}.`);
       if (/^https?:\/\//.test(complete)) {
         const [command, args] = opener(ports.platform, complete);
@@ -140,6 +148,7 @@ export function loginCommand(ports: Ports): Command {
       const wait = waits(ports);
       for (;;) {
         if (!(await wait(interval * 1000))) return fail("stopped before the code was approved");
+        if (ports.now() > deadline) return fail(EXPIRED);
         const polled = await post(ports, "/v1/auth/token", {
           form: { grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: CLIENT_ID },
         });
@@ -157,7 +166,7 @@ export function loginCommand(ports: Ports): Command {
           continue;
         }
         if (error === "access_denied") return fail("the code was denied in the browser");
-        if (error === "expired_token") return fail("the code expired before it was approved: run notcho login again");
+        if (error === "expired_token") return fail(EXPIRED);
         return fail(`the marketplace refused the sign-in: ${error}`);
       }
     },

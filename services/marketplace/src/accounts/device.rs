@@ -3,16 +3,20 @@
 use super::*;
 
 impl Marketplace {
-    /// RFC 8628 §3.1–3.2: a device code for the CLI and a user code to type in the browser.
+    /// RFC 8628 §3.1–3.2: a device code for the CLI and a user code to type in the browser,
+    /// asked for from `ip`.
     pub async fn start_device(
         &self,
         client_id: &str,
         scope: &str,
+        ip: &str,
     ) -> Result<DeviceStart, OAuthError> {
         if client_id != CLI_CLIENT {
             return Err(OAuthError::InvalidClient);
         }
         let scopes = publish_scopes(scope.split_whitespace()).ok_or(OAuthError::InvalidScope)?;
+        self.limit_start("device", ip)
+            .map_err(|_| OAuthError::RateLimited)?;
         let device_code = self.secret(32);
         let user_code = self.user_code();
         let grant = DeviceGrant {

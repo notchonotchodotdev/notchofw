@@ -3,7 +3,7 @@
 //! endpoint, which answers in OAuth's form (RFC 6749 §5.2). [`api`] adds the listing and community
 //! routes to [`router`]'s.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -12,7 +12,7 @@ use axum::extract::{
     ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State,
 };
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Form, Json, Router};
@@ -47,6 +47,8 @@ pub fn router(market: Arc<Marketplace>) -> Router {
         .route("/v1/account/domain/verify", post(verify_domain))
         .route("/v1/account/totp", post(begin_totp))
         .route("/v1/account/totp/confirm", post(confirm_totp))
+        .route("/v1/account/totp/recovery", post(new_recovery_codes))
+        .route("/v1/account/totp/reset", post(reset_totp))
         .route("/v1/tokens", get(tokens).post(create_token))
         .route("/v1/tokens/{id}", delete(revoke_token))
         .route("/v1/keys/challenge", post(key_challenge))
@@ -93,6 +95,7 @@ impl IntoResponse for OAuth {
         let status = match self.0 {
             OAuthError::InvalidClient => StatusCode::UNAUTHORIZED,
             OAuthError::ServerError => StatusCode::INTERNAL_SERVER_ERROR,
+            OAuthError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             _ => StatusCode::BAD_REQUEST,
         };
         (
@@ -146,18 +149,72 @@ impl FromRequestParts<Arc<Marketplace>> for Auth {
     }
 }
 
-/// The connecting IP, as the server's connection info gives it.
-/// shortcut: behind a proxy this is the proxy's address; read its forwarded-for header then.
+/// The proxies whose `X-Forwarded-For` the service believes (`MARKET_TRUSTED_PROXY`): none
+/// unless set. `main` adds it to every request as an extension.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedProxies(Vec<IpAddr>);
+
+impl TrustedProxies {
+    /// Comma-separated IP addresses (not ranges); empty is none. The error names what isn't one.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                entry
+                    .parse::<IpAddr>()
+                    .map(|ip| ip.to_canonical())
+                    .map_err(|_| format!("MARKET_TRUSTED_PROXY: {entry} isn't an IP address"))
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    /// The client's IP: the `peer` that connected, unless it is a trusted proxy; then, walking
+    /// `X-Forwarded-For` from the right (what the nearest proxy added), the first address that
+    /// isn't one. An entry that isn't an address stops the walk at the last trusted hop.
+    #[must_use]
+    pub fn client(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let mut client = peer.to_canonical();
+        let hops: Vec<String> = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .flat_map(|value| {
+                let text = String::from_utf8_lossy(value.as_bytes()).into_owned();
+                text.split(',')
+                    .map(|hop| hop.trim().to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for hop in hops.iter().rev() {
+            if !self.0.contains(&client) {
+                break;
+            }
+            let Ok(ip) = hop.parse::<IpAddr>() else {
+                break;
+            };
+            client = ip.to_canonical();
+        }
+        client
+    }
+}
+
+/// The client's IP: the connecting peer's, or behind a trusted proxy the one it forwarded.
 pub(crate) struct ClientIp(pub(crate) String);
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let none = TrustedProxies::default();
+        let proxies = parts.extensions.get::<TrustedProxies>().unwrap_or(&none);
         let ip = parts
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
-            .map_or_else(String::new, |ConnectInfo(address)| address.ip().to_string());
+            .map_or_else(String::new, |ConnectInfo(address)| {
+                proxies.client(address.ip(), &parts.headers).to_string()
+            });
         Ok(Self(ip))
     }
 }
@@ -192,8 +249,8 @@ async fn sign_in_with_link(
     Ok(token(market.sign_in_with_link(&input.token).await?))
 }
 
-async fn github(State(market): Market) -> Result<Redirect, Error> {
-    Ok(Redirect::to(&market.github_sign_in_url().await?))
+async fn github(State(market): Market, ClientIp(ip): ClientIp) -> Result<Redirect, Error> {
+    Ok(Redirect::to(&market.github_sign_in_url(&ip).await?))
 }
 
 #[derive(Deserialize)]
@@ -228,12 +285,16 @@ struct DeviceInput {
 
 async fn start_device(
     State(market): Market,
+    ClientIp(ip): ClientIp,
     form: Result<Form<DeviceInput>, FormRejection>,
 ) -> Response {
     let Ok(Form(input)) = form else {
         return OAuth(OAuthError::InvalidRequest).into_response();
     };
-    match market.start_device(&input.client_id, &input.scope).await {
+    match market
+        .start_device(&input.client_id, &input.scope, &ip)
+        .await
+    {
         Ok(started) => Json(started).into_response(),
         Err(error) => OAuth(error).into_response(),
     }
@@ -327,12 +388,41 @@ struct CodeInput {
     code: String,
 }
 
+fn recovery_codes(codes: Vec<String>) -> Response {
+    Json(json!({ "recovery_codes": codes })).into_response()
+}
+
 async fn confirm_totp(
     State(market): Market,
     Auth(principal): Auth,
     Body(input): Body<CodeInput>,
+) -> Result<Response, Error> {
+    Ok(recovery_codes(
+        market.confirm_totp(&principal, &input.code).await?,
+    ))
+}
+
+async fn new_recovery_codes(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(input): Body<CodeInput>,
+) -> Result<Response, Error> {
+    Ok(recovery_codes(
+        market.new_recovery_codes(&principal, &input.code).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct RecoveryInput {
+    recovery_code: String,
+}
+
+async fn reset_totp(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(input): Body<RecoveryInput>,
 ) -> Result<StatusCode, Error> {
-    market.confirm_totp(&principal, &input.code).await?;
+    market.reset_totp(&principal, &input.recovery_code).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

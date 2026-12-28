@@ -160,6 +160,17 @@ pub trait Store: Send + Sync {
         enable: bool,
     ) -> BoxFuture<'a, StoreResult<bool>>;
 
+    /// Replaces the account's TOTP recovery codes with `hashes` (their SHA-256).
+    fn set_recovery_codes<'a>(
+        &'a self,
+        id: &'a str,
+        hashes: &'a [String],
+    ) -> BoxFuture<'a, StoreResult<()>>;
+    /// Uses up recovery code `hash` to turn TOTP off: deletes it and the account's other codes
+    /// and clears the TOTP secret. Whether the account had the code: of two requests with one
+    /// code, one wins.
+    fn reset_totp<'a>(&'a self, id: &'a str, hash: &'a str) -> BoxFuture<'a, StoreResult<bool>>;
+
     fn put_secret<'a>(&'a self, secret: &'a Secret) -> BoxFuture<'a, StoreResult<()>>;
     /// Removes and returns the secret, so only one caller ever gets it.
     fn take_secret<'a>(

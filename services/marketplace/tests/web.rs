@@ -750,8 +750,11 @@ async fn setting_up_totp_shows_the_secret_then_confirms_a_code() {
     let done = web
         .post("/account/totp/confirm", &cookie, &[("code", &code)])
         .await;
-    assert_eq!(done.status, StatusCode::SEE_OTHER);
-    assert_eq!(done.location(), "/account");
+    // The recovery codes are shown this once.
+    assert_eq!(done.status, StatusCode::OK);
+    assert!(done.has("<h1>Save your recovery codes</h1>"));
+    assert_eq!(done.body.matches("<li><code>").count(), 10);
+    assert!(done.has(r#"<a href="/account">"#));
     assert!(
         web.get("/account", &cookie)
             .await
@@ -759,6 +762,72 @@ async fn setting_up_totp_shows_the_secret_then_confirms_a_code() {
     );
     let again = web.post("/account/totp", &cookie, &[]).await;
     assert_eq!(again.status, StatusCode::CONFLICT);
+}
+
+/// The recovery codes a page lists.
+fn listed_codes(reply: &Reply) -> Vec<String> {
+    reply
+        .body
+        .split("<li><code>")
+        .skip(1)
+        .map(|rest| rest.split_once("</code>").unwrap().0.to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn recovery_codes_are_replaced_with_a_totp_code_and_one_turns_totp_off() {
+    let web = Web::new();
+    let (session, secret, old) = web.world.developer_with_codes("ada@example.com").await;
+    let cookie = format!("{COOKIE}={session}");
+    let page = web.get("/account", &cookie).await;
+    assert!(page.has(r#"<form method="post" action="/account/totp/recovery">"#));
+    assert!(page.has(r#"<form method="post" action="/account/totp/reset">"#));
+    assert!(page.has(r#"<label for="recovery-totp">"#));
+    assert!(page.has(r#"<input id="recovery-totp" name="code""#));
+    assert!(page.has(r#"<label for="recovery-code">Recovery code</label>"#));
+    assert!(
+        page.has(r#"<input id="recovery-code" name="recovery_code" autocomplete="off" required>"#)
+    );
+    // Each id is used once on the page.
+    assert_eq!(page.body.matches(r#"id="code""#).count(), 1);
+
+    let wrong = web
+        .post("/account/totp/recovery", &cookie, &[("code", "000000")])
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    let made = web
+        .post(
+            "/account/totp/recovery",
+            &cookie,
+            &[("code", &web.world.code(&secret))],
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::OK);
+    assert!(made.has("<h1>Save your recovery codes</h1>"));
+    let new = listed_codes(&made);
+    assert_eq!(new.len(), 10);
+    assert!(new.iter().all(|c| !old.contains(c)));
+
+    let stale = web
+        .post(
+            "/account/totp/reset",
+            &cookie,
+            &[("recovery_code", &old[0])],
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::BAD_REQUEST);
+    let reset = web
+        .post(
+            "/account/totp/reset",
+            &cookie,
+            &[("recovery_code", &new[0])],
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::SEE_OTHER);
+    assert_eq!(reset.location(), "/account");
+    let page = web.get("/account", &cookie).await;
+    assert!(page.has(r#"<form method="post" action="/account/totp">"#));
+    assert!(!page.has("/account/totp/reset"));
 }
 
 #[tokio::test]
@@ -855,7 +924,7 @@ async fn the_device_page_approves_a_cli_sign_in_with_a_totp_code() {
     let started = web
         .world
         .market
-        .start_device("notcho-cli", "publish:*")
+        .start_device("notcho-cli", "publish:*", support::IP)
         .await
         .unwrap();
     assert_eq!(started.verification_uri, format!("{SITE}/device"));
@@ -919,7 +988,7 @@ async fn the_device_page_denies_without_a_code() {
     let started = web
         .world
         .market
-        .start_device("notcho-cli", "publish:*")
+        .start_device("notcho-cli", "publish:*", support::IP)
         .await
         .unwrap();
     let cookie = web.signed_in("bob@example.com").await;
@@ -939,7 +1008,7 @@ async fn the_device_page_denies_without_a_code() {
     let next = web
         .world
         .market
-        .start_device("notcho-cli", "publish:*")
+        .start_device("notcho-cli", "publish:*", support::IP)
         .await
         .unwrap();
     let refused = web

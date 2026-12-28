@@ -114,6 +114,7 @@ async fn accounts(store: &dyn Store) {
     domains(store).await;
     github(store).await;
     totp(store).await;
+    recovery(store).await;
 }
 
 /// Each change writes only its own columns, so two requests changing different things both land.
@@ -249,6 +250,63 @@ async fn totp(store: &dyn Store) {
             .count(),
         1
     );
+}
+
+async fn recovery(store: &dyn Store) {
+    store
+        .insert_account(&account("r1", None, None))
+        .await
+        .unwrap();
+    store
+        .insert_account(&account("r2", None, None))
+        .await
+        .unwrap();
+    for id in ["r1", "r2"] {
+        assert!(store.set_totp_secret(id, &[4]).await.unwrap());
+        assert!(store.use_totp_step(id, &[4], 1, true).await.unwrap());
+    }
+    let codes = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    store
+        .set_recovery_codes("r1", &codes(&["h1", "h2", "h3"]))
+        .await
+        .unwrap();
+    store
+        .set_recovery_codes("r2", &codes(&["h4"]))
+        .await
+        .unwrap();
+    // New codes replace the old ones.
+    store
+        .set_recovery_codes("r1", &codes(&["h5", "h6", "h7"]))
+        .await
+        .unwrap();
+    assert!(!store.reset_totp("r1", "h1").await.unwrap());
+    // Another account's code, or none, resets nothing.
+    assert!(!store.reset_totp("r1", "h4").await.unwrap());
+    assert!(!store.reset_totp("r1", "").await.unwrap());
+    assert!(store.account("r1").await.unwrap().unwrap().totp_enabled);
+    // A code turns TOTP off and clears its secret; the account's other codes go with it.
+    assert!(store.reset_totp("r1", "h5").await.unwrap());
+    let r1 = store.account("r1").await.unwrap().unwrap();
+    assert_eq!(
+        (r1.totp_secret, r1.totp_enabled, r1.totp_last_step),
+        (None, false, 0)
+    );
+    assert!(!store.reset_totp("r1", "h5").await.unwrap());
+    assert!(!store.reset_totp("r1", "h6").await.unwrap());
+    // r2's TOTP and codes stay.
+    assert!(store.account("r2").await.unwrap().unwrap().totp_enabled);
+
+    // Two requests with the same code at the same time: exactly one uses it.
+    let (first, second) =
+        futures_join(store.reset_totp("r2", "h4"), store.reset_totp("r2", "h4")).await;
+    assert_eq!(
+        [first.unwrap(), second.unwrap()]
+            .iter()
+            .filter(|won| **won)
+            .count(),
+        1
+    );
+    assert!(!store.account("r2").await.unwrap().unwrap().totp_enabled);
 }
 
 /// Runs both at once (on a multi-threaded runtime, truly in parallel against Postgres).
