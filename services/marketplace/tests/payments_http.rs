@@ -207,3 +207,42 @@ async fn trials_devices_and_a_failing_vendor_answer_their_codes() {
     let (status, body) = api.get("/v1/listings/com.example.none/price").await;
     assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
 }
+
+#[tokio::test]
+async fn the_owner_deactivates_a_device_and_cant_buy_their_own_listing() {
+    let (api, shop, ada, bob) = till().await;
+    let price = format!("/v1/listings/{ID}/price");
+    let paid = json!({ "model": "one-time", "cents": 199, "trial_days": 7 });
+    api.json(Method::PUT, &price, &ada, &paid).await;
+    let listing = json!({ "listing": ID });
+    for route in ["/v1/purchases", "/v1/trials"] {
+        let (status, body) = api.json(Method::POST, route, &ada, &listing).await;
+        assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "own_listing"));
+    }
+    let (_, trial) = api.json(Method::POST, "/v1/trials", &bob, &listing).await;
+    let id = trial["id"].as_str().unwrap();
+    let activate = json!({ "license": id, "device": device(1) });
+    api.json(Method::POST, "/v1/licenses/activate", &bob, &activate)
+        .await;
+    let (_, body) = api
+        .call(Method::GET, "/v1/licenses", Some(&bob), Body::empty())
+        .await;
+    let devices = &body["licenses"][0]["devices"];
+    assert_eq!(devices[0]["key"], device(1));
+    assert_eq!(devices[0]["refreshed_at"], Value::Null);
+    let path = format!("/v1/licenses/{id}/devices/{}", device(1));
+    let (status, _) = api
+        .call(Method::DELETE, &path, Some(&bob), Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = api
+        .call(Method::DELETE, &path, Some(&bob), Body::empty())
+        .await;
+    assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+    let (status, body) = api.call(Method::DELETE, &path, None, Body::empty()).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
+    let _ = shop;
+}

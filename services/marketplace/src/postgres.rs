@@ -52,6 +52,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "payments",
         include_str!("../migrations/0008_payments.sql"),
     ),
+    (
+        9,
+        "activations",
+        include_str!("../migrations/0009_activations.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {

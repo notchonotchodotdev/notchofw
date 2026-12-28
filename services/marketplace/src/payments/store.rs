@@ -5,7 +5,7 @@
 use notcho_core::license::Kind;
 use serde::{Deserialize, Serialize};
 
-use crate::listings::ListingStore;
+use crate::community::CommunityStore;
 use crate::ports::BoxFuture;
 use crate::store::StoreResult;
 
@@ -140,6 +140,15 @@ pub struct Entitlement {
     pub created_at: i64,
 }
 
+/// A device key activated on a license (ADR 0033 §8: its first and last refresh).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Device {
+    pub key: String,
+    pub activated_at: i64,
+    /// When it last refreshed its token; none before its first refresh.
+    pub refreshed_at: Option<i64>,
+}
+
 #[must_use]
 pub fn kind_str(kind: Kind) -> &'static str {
     match kind {
@@ -156,8 +165,9 @@ pub fn parse_kind(text: &str) -> Option<Kind> {
         .find(|k| kind_str(*k) == text)
 }
 
-/// Prices, orders, licenses and what keeps the webhook and refreshes from being replayed.
-pub trait PaymentStore: ListingStore {
+/// Prices, orders, licenses and what keeps the webhook and refreshes from being replayed. Beside
+/// the community data, since a delisted listing isn't sold.
+pub trait PaymentStore: CommunityStore {
     fn price<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<Pricing>>>;
     /// Writes `pricing` if the listing's model is still `from` (none: no price kept yet);
     /// whether it did.
@@ -188,7 +198,7 @@ pub trait PaymentStore: ListingStore {
     ) -> BoxFuture<'a, StoreResult<bool>>;
 
     /// Activates `device` on `license` unless it has `limit` other devices; whether the device is
-    /// activated on it.
+    /// activated on it. Atomic: concurrent activations never pass the limit together.
     fn activate<'a>(
         &'a self,
         license: &'a str,
@@ -196,8 +206,21 @@ pub trait PaymentStore: ListingStore {
         at: i64,
         limit: i64,
     ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Removes `device` from `license`, freeing its slot; whether it was activated.
+    fn deactivate<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Records that `device` refreshed its token for `license` at `at`.
+    fn refreshed<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<()>>;
     /// The devices activated on `license`, by key.
-    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>>;
+    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<Device>>>;
 
     /// Whether the vendor's event `id` was handled.
     fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>>;

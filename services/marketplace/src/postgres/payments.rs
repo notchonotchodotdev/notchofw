@@ -7,7 +7,8 @@ use sqlx::postgres::PgRow;
 
 use super::{PgStore, parsed, store_error};
 use crate::payments::{
-    Cutover, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str, parse_kind,
+    Cutover, Device, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str,
+    parse_kind,
 };
 use crate::ports::BoxFuture;
 use crate::store::StoreResult;
@@ -64,16 +65,24 @@ fn license(row: &PgRow) -> Result<Entitlement, sqlx::Error> {
     })
 }
 
-fn device(row: &PgRow) -> Result<String, sqlx::Error> {
-    row.try_get("device")
+fn device(row: &PgRow) -> Result<Device, sqlx::Error> {
+    Ok(Device {
+        key: row.try_get("device")?,
+        activated_at: row.try_get("activated_at")?,
+        refreshed_at: row.try_get("refreshed_at")?,
+    })
 }
 
 /// Activates a device unless the license has the limit of others; a row changes when the device is
-/// (or already was) activated.
+/// (or already was) activated. Run after locking the license's row (`LOCK_LICENSE`), so the count
+/// sees every activation committed before it (READ COMMITTED snapshots each statement).
 const ACTIVATE: &str = "INSERT INTO activations (license_id, device, activated_at) SELECT $1, $2, $3 \
      WHERE EXISTS (SELECT 1 FROM activations WHERE license_id = $1 AND device = $2) \
      OR (SELECT count(*) FROM activations WHERE license_id = $1) < $4 \
      ON CONFLICT (license_id, device) DO UPDATE SET activated_at = activations.activated_at";
+
+/// Holds the license's row until the transaction ends: activations of a license take turns.
+const LOCK_LICENSE: &str = "SELECT 1 FROM licenses WHERE id = $1 FOR UPDATE";
 
 impl PaymentStore for PgStore {
     fn price<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<Pricing>>> {
@@ -208,25 +217,66 @@ impl PaymentStore for PgStore {
         at: i64,
         limit: i64,
     ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(async move {
+            let mut tx = self.0.begin().await.map_err(store_error)?;
+            (sqlx::query(LOCK_LICENSE)
+                .bind(license)
+                .execute(&mut *tx)
+                .await)
+                .map_err(store_error)?;
+            let done = sqlx::query(ACTIVATE)
+                .bind(license)
+                .bind(device)
+                .bind(at)
+                .bind(limit)
+                .execute(&mut *tx)
+                .await
+                .map_err(store_error)?;
+            tx.commit().await.map_err(store_error)?;
+            Ok(done.rows_affected() > 0)
+        })
+    }
+
+    fn deactivate<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
         Box::pin(
             self.changed(
-                sqlx::query(ACTIVATE)
+                sqlx::query("DELETE FROM activations WHERE license_id = $1 AND device = $2")
                     .bind(license)
-                    .bind(device)
-                    .bind(at)
-                    .bind(limit),
+                    .bind(device),
             ),
         )
     }
 
-    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>> {
-        Box::pin(self.rows(
+    fn refreshed<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(self.execute(
             sqlx::query(
-                "SELECT device FROM activations WHERE license_id = $1 ORDER BY device COLLATE \"C\"",
+                "UPDATE activations SET refreshed_at = $3 WHERE license_id = $1 AND device = $2",
             )
-            .bind(license),
-            device,
+            .bind(license)
+            .bind(device)
+            .bind(at),
         ))
+    }
+
+    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<Device>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT * FROM activations WHERE license_id = $1 ORDER BY device COLLATE \"C\"",
+                )
+                .bind(license),
+                device,
+            ),
+        )
     }
 
     fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>> {

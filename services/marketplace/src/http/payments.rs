@@ -1,5 +1,5 @@
 //! The payment routes (NOT-487; ADR 0033 §2 to §4): prices, checkout, the vendor's webhook,
-//! trials, activation, refresh and restoring purchases. Each reads its input, calls [`Payments`]
+//! trials, activation, deactivation, refresh and restoring purchases. Each reads its input, calls [`Payments`]
 //! and writes its answer.
 
 use std::sync::Arc;
@@ -10,13 +10,13 @@ use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use notcho_core::license::RefreshRequest;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Auth, Body, failure};
+use super::{Auth, Body, ClientIp, failure};
 use crate::accounts::Error;
 use crate::payments::{self, Activation, Payments, Price};
 
@@ -32,6 +32,7 @@ pub fn router(payments: Arc<Payments>) -> Router {
         .route("/v1/licenses", get(licenses))
         .route("/v1/licenses/activate", post(activate))
         .route("/v1/licenses/refresh", post(refresh))
+        .route("/v1/licenses/{id}/devices/{device}", delete(deactivate))
         .with_state(payments)
 }
 
@@ -40,6 +41,7 @@ impl IntoResponse for payments::Error {
         let status = match &self {
             Self::Listing(error) => return error.clone().into_response(),
             Self::NotForSale
+            | Self::OwnListing
             | Self::AlreadyOwned
             | Self::PriceChangeRefused
             | Self::NoTrial
@@ -86,9 +88,10 @@ struct ListingRef {
 async fn checkout(
     State(till): Till,
     Auth(principal): Auth,
+    ClientIp(ip): ClientIp,
     Body(input): Body<ListingRef>,
 ) -> Result<Response, payments::Error> {
-    let made = till.checkout(&principal, &input.listing).await?;
+    let made = till.checkout(&principal, &input.listing, &ip).await?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
 }
 
@@ -129,4 +132,13 @@ async fn refresh(
     Body(request): Body<RefreshRequest>,
 ) -> Result<Response, payments::Error> {
     Ok(Json(till.refresh(&request).await?).into_response())
+}
+
+async fn deactivate(
+    State(till): Till,
+    Auth(principal): Auth,
+    Path((id, device)): Path<(String, String)>,
+) -> Result<StatusCode, payments::Error> {
+    till.deactivate(&principal, &id, &device).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

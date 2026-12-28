@@ -17,6 +17,13 @@ const WRITE_WINDOW: i64 = 60;
 /// Reports per account an hour (NOT-484).
 const REPORTS: u32 = 10;
 const REPORT_WINDOW: i64 = 3600;
+/// Checkouts per account, and per connecting IP, an hour (ADR 0033 §7: card testing).
+const CHECKOUTS_PER_ACCOUNT: u32 = 10;
+const CHECKOUTS_PER_IP: u32 = 30;
+const CHECKOUT_WINDOW: i64 = 3600;
+/// Device deactivations per license in 30 days: each frees a slot for a new token.
+const DEACTIVATIONS: u32 = 5;
+const DEACTIVATION_WINDOW: i64 = 30 * 86_400;
 
 impl Marketplace {
     /// Counts one `key` event; `RateLimited` past `limit` in the window.
@@ -54,6 +61,29 @@ impl Marketplace {
             &format!("report:{}", principal.account.id),
             REPORTS,
             REPORT_WINDOW,
+        )
+    }
+
+    /// Counts a checkout by the request's account from `ip`: the IP first, as for links.
+    pub fn count_checkout(&self, principal: &Principal, ip: &str) -> Result<()> {
+        self.limit(
+            &format!("checkout-ip:{ip}"),
+            CHECKOUTS_PER_IP,
+            CHECKOUT_WINDOW,
+        )?;
+        self.limit(
+            &format!("checkout:{}", principal.account.id),
+            CHECKOUTS_PER_ACCOUNT,
+            CHECKOUT_WINDOW,
+        )
+    }
+
+    /// Counts a device deactivation of license `id`.
+    pub fn count_deactivation(&self, id: &str) -> Result<()> {
+        self.limit(
+            &format!("deactivate:{id}"),
+            DEACTIVATIONS,
+            DEACTIVATION_WINDOW,
         )
     }
 

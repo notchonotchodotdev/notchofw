@@ -139,7 +139,7 @@ This is not DRM that a determined user can't remove: the code is JavaScript in a
 ### 8. Privacy
 
 - The host sends nothing at launch. A refresh sends the device key's signature and token ids, never an account id; an IP is logged 30 days as in ADR 0032 §10.
-- The server keeps: account, entitlements, license ids and their device keys, activations (device key and first and last refresh), and the ledger. Payment data (cards, addresses) stays with the merchant of record; the operator keeps the vendor's order id, the country (for tax reports and the dashboard) and the amounts.
+- The server keeps: account, entitlements, license ids and their device keys, activations (device key, when it was activated and its last refresh, `refreshed_at`), and the ledger. The license's account sees its devices and removes one to free its slot (NOT-535). Payment data (cards, addresses) stays with the merchant of record; the operator keeps the vendor's order id, the country (for tax reports and the dashboard) and the amounts.
 - Purchase and ledger records are kept as long as tax law requires (often 7 to 10 years; verify per country), longer than ADR 0032 §10's other periods. Deleting an account deletes its activations and anonymises its entitlements; ledger rows keep only the order id and amounts.
 - Developers get aggregates, never buyers' emails, unless the buyer opts in (not proposed for M26).
 
@@ -217,3 +217,11 @@ The marketplace service's `payments` module (spec §5.5) builds checkout, purcha
 - **Webhook idempotency:** by the vendor's event id, recorded only after the event is handled, so a failed one is retried; a second payment of an order keeps its license (one license per order) and a renewal never moves the period end back.
 - **No vendor yet:** `adapters::NoVendor` refuses checkout and webhooks until the owner picks the merchant of record; its adapter then implements the `PaymentVendor` port.
 - **License key:** `MARKET_LICENSE_KEY`, a 32-byte seed file like `MARKET_SIGNING_KEY`, until the KMS adapter.
+
+## Hardening (NOT-535)
+
+- **Activation limit under concurrency:** the Postgres store counts and inserts in one transaction after `SELECT … FOR UPDATE` on the license's row, so activations of one license take turns and each count sees the ones committed before it (READ COMMITTED). A row lock rather than SERIALIZABLE: no serialization failures to retry. The in-memory fake holds one lock over both. A store-contract test races 20 activations against both stores.
+- **Checkout rate limits:** through the `Limiter` port, 30 an hour per connecting IP (counted first, as for sign-in links) and 10 an hour per account (§7, card testing).
+- **Who may buy:** checkout and trials refuse the listing's own account (409 `own_listing`) and a delisted listing (404, as its other public reads).
+- **Deactivation:** `DELETE /v1/licenses/{id}/devices/{device}` by the license's account frees a slot. 5 deactivations per license in 30 days, since each freed slot takes a new token and a purchase's token never expires; the deactivated device's refresh answers `not_activated`. Activations record `refreshed_at`, the last refresh, shown with the devices when restoring purchases.
+- **Not built here:** the website's buy, trial and restore pages; the real `PaymentVendor` adapter (NOT-486); `MARKET_LICENSE_KEY` moving to a KMS.

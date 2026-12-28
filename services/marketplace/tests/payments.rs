@@ -8,15 +8,18 @@ use std::sync::atomic::Ordering;
 
 use notcho_core::license::{GRACE, Kind, LicenseFile, refresh_request};
 use notcho_core::signature::DeveloperKey;
-use notcho_marketplace::accounts::Error as AccountError;
+use notcho_marketplace::accounts::{Error as AccountError, Principal};
+use notcho_marketplace::community::{Action, Moderation};
 use notcho_marketplace::listings::{self, State};
 use notcho_marketplace::payments::{Activation, Cutover, Error, Model, Period, Price, is_price};
 use notcho_marketplace::ports::Clock;
+use notcho_marketplace::store::{Account, Token};
 use support::listing_contract::version as record;
 use support::payments::{ID, SECRET, Shop, device, event, one_time, signed, subscription};
-use support::{MemoryStore, START};
+use support::{BrokenStore, MemoryStore, START};
 
 const DAY: i64 = 86_400;
+const IP: &str = "192.0.2.1";
 
 fn account(error: AccountError) -> Error {
     Error::Listing(listings::Error::Account(error))
@@ -276,7 +279,7 @@ async fn a_buyer_checks_out_a_paid_listing() {
     })
     .await;
     let bob = shop.buyer("bob@example.com").await;
-    let made = shop.payments.checkout(&bob, ID).await.unwrap();
+    let made = shop.payments.checkout(&bob, ID, IP).await.unwrap();
     assert!(made.order.starts_with("ord_"), "{}", made.order);
     assert_eq!(
         made.url,
@@ -296,11 +299,11 @@ async fn checkout_refuses_free_and_unknown_listings_and_a_failing_vendor() {
     let ada = shop.listed().await;
     let bob = shop.buyer("bob@example.com").await;
     assert_eq!(
-        shop.payments.checkout(&bob, ID).await,
+        shop.payments.checkout(&bob, ID, IP).await,
         Err(Error::NotForSale)
     );
     assert_eq!(
-        shop.payments.checkout(&bob, "com.example.none").await,
+        shop.payments.checkout(&bob, "com.example.none", IP).await,
         Err(account(AccountError::NotFound))
     );
     shop.payments
@@ -309,7 +312,7 @@ async fn checkout_refuses_free_and_unknown_listings_and_a_failing_vendor() {
         .unwrap();
     shop.vendor.down.store(true, Ordering::SeqCst);
     assert_eq!(
-        shop.payments.checkout(&bob, ID).await,
+        shop.payments.checkout(&bob, ID, IP).await,
         Err(Error::Vendor("vendor down".to_owned()))
     );
 }
@@ -332,7 +335,7 @@ async fn checkout_refuses_an_account_holding_a_live_license() {
     assert!(shop.store.insert_license(&elsewhere).await.unwrap());
     let license = shop.bought(&bob, None).await;
     assert_eq!(
-        shop.payments.checkout(&bob, ID).await,
+        shop.payments.checkout(&bob, ID, IP).await,
         Err(Error::AlreadyOwned)
     );
     // A paid upgrade: a new range sells again.
@@ -341,14 +344,14 @@ async fn checkout_refuses_an_account_holding_a_live_license() {
         ..one_time(199)
     };
     shop.payments.set_price(&ada, ID, &upgrade).await.unwrap();
-    assert!(shop.payments.checkout(&bob, ID).await.is_ok());
+    assert!(shop.payments.checkout(&bob, ID, IP).await.is_ok());
     // A revoked license doesn't count.
     shop.payments
         .set_price(&ada, ID, &one_time(199))
         .await
         .unwrap();
     shop.payments.revoke(&license, "refund").await.unwrap();
-    assert!(shop.payments.checkout(&bob, ID).await.is_ok());
+    assert!(shop.payments.checkout(&bob, ID, IP).await.is_ok());
 
     // A subscription counts until its grace ends.
     let shop = Shop::new();
@@ -358,11 +361,11 @@ async fn checkout_refuses_an_account_holding_a_live_license() {
     shop.bought(&bob, Some(end)).await;
     shop.world.clock.advance(30 * DAY + GRACE as i64 - 1);
     assert_eq!(
-        shop.payments.checkout(&bob, ID).await,
+        shop.payments.checkout(&bob, ID, IP).await,
         Err(Error::AlreadyOwned)
     );
     shop.world.clock.advance(1);
-    assert!(shop.payments.checkout(&bob, ID).await.is_ok());
+    assert!(shop.payments.checkout(&bob, ID, IP).await.is_ok());
 }
 
 #[tokio::test]
@@ -374,7 +377,7 @@ async fn a_payment_makes_the_license_once() {
     })
     .await;
     let bob = shop.buyer("bob@example.com").await;
-    let order = shop.payments.checkout(&bob, ID).await.unwrap().order;
+    let order = shop.payments.checkout(&bob, ID, IP).await.unwrap().order;
     // A period end on a one-time payment is ignored.
     let paid = event("paid", "e1", &order, Some(5));
     shop.payments.webhook(&signed(SECRET), &paid).await.unwrap();
@@ -405,7 +408,7 @@ async fn a_payment_makes_the_license_once() {
     // An event id handled before is a no-op, whatever it says now.
     let order2 = shop
         .payments
-        .checkout(&shop.buyer("cy@example.com").await, ID)
+        .checkout(&shop.buyer("cy@example.com").await, ID, IP)
         .await
         .unwrap();
     let replay = event("paid", "e1", &order2.order, None);
@@ -429,7 +432,7 @@ async fn a_subscription_payment_needs_its_period_end_and_renewals_move_it() {
     let shop = Shop::new();
     shop.priced(&subscription(299)).await;
     let bob = shop.buyer("bob@example.com").await;
-    let order = shop.payments.checkout(&bob, ID).await.unwrap().order;
+    let order = shop.payments.checkout(&bob, ID, IP).await.unwrap().order;
     let Err(Error::Listing(listings::Error::Account(AccountError::InvalidInput(field, _)))) = shop
         .payments
         .webhook(&signed(SECRET), &event("paid", "e1", &order, None))
@@ -476,7 +479,7 @@ async fn the_webhook_refuses_bad_signatures_and_unknown_orders_and_records_the_r
     assert!(!shop.store.seen_event("e1").await.unwrap());
     // A renewal before its payment has nothing to renew.
     let bob = shop.buyer("bob@example.com").await;
-    let order = shop.payments.checkout(&bob, ID).await.unwrap().order;
+    let order = shop.payments.checkout(&bob, ID, IP).await.unwrap().order;
     let renewed = event("renewed", "e2", &order, Some(START));
     assert_eq!(
         shop.payments.webhook(&signed(SECRET), &renewed).await,
@@ -523,7 +526,7 @@ async fn a_trial_starts_once_per_account_and_listing() {
             view.kind,
             view.expires,
             view.versions.as_deref(),
-            view.devices
+            view.devices.len()
         ),
         (Kind::Trial, Some(now + 14 * DAY), Some("1.x"), 0)
     );
@@ -645,7 +648,7 @@ async fn a_license_takes_five_devices_and_the_same_one_again() {
     );
     assert_eq!(Error::DeviceLimit.code(), "device_limit");
     let views = shop.payments.licenses(&bob).await.unwrap();
-    assert_eq!(views[0].devices, 5);
+    assert_eq!(views[0].devices.len(), 5);
 }
 
 #[tokio::test]
@@ -865,7 +868,7 @@ async fn restoring_lists_the_accounts_licenses_that_arent_revoked() {
         (paid.as_str(), Kind::Subscription)
     );
     assert_eq!(views[1].expires, Some(now + 30 * DAY + GRACE as i64));
-    assert_eq!(views[1].devices, 2);
+    assert_eq!(views[1].devices.len(), 2);
     assert!(shop.payments.licenses(&cy).await.unwrap().is_empty());
     assert_eq!(
         shop.payments.revoke("lic_none", "refund").await,
@@ -899,4 +902,244 @@ fn each_error_has_a_stable_code_and_message() {
         Error::DeviceLimit.message(),
         "the license is active on 5 devices; deactivate one first"
     );
+}
+
+// Hardening (NOT-535).
+
+async fn delist(shop: &Shop) {
+    let takedown = Moderation {
+        action: Action::Delist,
+        listing_id: ID.to_owned(),
+        version: None,
+        review_id: None,
+        report_id: None,
+        actor: "mod".to_owned(),
+        reason: "breaks the rules".to_owned(),
+        at: START,
+    };
+    assert!(shop.store.moderate(&takedown).await.unwrap());
+}
+
+#[tokio::test]
+async fn checkout_and_trials_refuse_a_delisted_listing() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        trial_days: Some(7),
+        ..one_time(199)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    delist(&shop).await;
+    let gone = Err(account(AccountError::NotFound));
+    assert_eq!(shop.payments.checkout(&bob, ID, IP).await.map(|_| ()), gone);
+    assert_eq!(shop.payments.trial(&bob, ID).await.map(|_| ()), gone);
+    assert!(shop.vendor.checkouts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_owner_cant_buy_or_try_their_own_listing() {
+    let shop = Shop::new();
+    let ada = shop
+        .priced(&Price {
+            trial_days: Some(7),
+            ..one_time(199)
+        })
+        .await;
+    assert_eq!(
+        shop.payments.checkout(&ada, ID, IP).await,
+        Err(Error::OwnListing)
+    );
+    assert_eq!(shop.payments.trial(&ada, ID).await, Err(Error::OwnListing));
+    assert_eq!(Error::OwnListing.code(), "own_listing");
+    assert_eq!(
+        Error::OwnListing.message(),
+        "you can't buy or try your own listing"
+    );
+}
+
+#[tokio::test]
+async fn checkout_is_rate_limited_per_account_and_per_ip() {
+    let shop = Shop::new();
+    shop.priced(&one_time(199)).await;
+    let limited = Err(account(AccountError::RateLimited));
+    // 10 an hour per account, from any address.
+    let bob = shop.buyer("bob@example.com").await;
+    for n in 0..10 {
+        let ip = format!("198.51.100.{n}");
+        assert!(shop.payments.checkout(&bob, ID, &ip).await.is_ok());
+    }
+    let refused = shop.payments.checkout(&bob, ID, "198.51.100.99").await;
+    assert_eq!(refused.map(|_| ()), limited);
+    // 30 an hour per address, from any account; the address is counted first.
+    for n in 0..3 {
+        let buyer = shop.buyer(&format!("b{n}@example.com")).await;
+        for _ in 0..10 {
+            assert!(shop.payments.checkout(&buyer, ID, IP).await.is_ok());
+        }
+    }
+    let cy = shop.buyer("cy@example.com").await;
+    let refused = shop.payments.checkout(&cy, ID, IP).await;
+    assert_eq!(refused.map(|_| ()), limited);
+    assert!(shop.payments.checkout(&cy, ID, "203.0.113.1").await.is_ok());
+    // A new hour.
+    shop.world.clock.advance(3600);
+    assert!(shop.payments.checkout(&bob, ID, IP).await.is_ok());
+}
+
+#[tokio::test]
+async fn the_owner_deactivates_a_device_to_free_its_slot() {
+    let shop = Shop::new();
+    shop.priced(&one_time(199)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let id = shop.bought(&bob, None).await;
+    for n in 1..=5 {
+        shop.payments
+            .activate(&bob, &activation(&id, n))
+            .await
+            .unwrap();
+    }
+    let gone = Err(account(AccountError::NotFound));
+    // Only the license's account, and only an activated device.
+    let cy = shop.buyer("cy@example.com").await;
+    assert_eq!(shop.payments.deactivate(&cy, &id, &device(1)).await, gone);
+    assert_eq!(
+        shop.payments.deactivate(&bob, "lic_none", &device(1)).await,
+        gone
+    );
+    assert_eq!(shop.payments.deactivate(&bob, &id, &device(6)).await, gone);
+    shop.payments
+        .deactivate(&bob, &id, &device(1))
+        .await
+        .unwrap();
+    assert_eq!(shop.payments.deactivate(&bob, &id, &device(1)).await, gone);
+    assert!(
+        shop.payments
+            .activate(&bob, &activation(&id, 6))
+            .await
+            .is_ok()
+    );
+    // The device deactivated refreshes no more.
+    let now = shop.world.clock.now() as u64;
+    let key = DeveloperKey::from_seed([1; 32]);
+    let request = refresh_request(&key, std::slice::from_ref(&id), "n1", now);
+    let answer = shop.payments.refresh(&request).await.unwrap();
+    assert!(answer.tokens.is_empty());
+    assert_eq!(answer.ended[0].reason, "not_activated");
+}
+
+#[tokio::test]
+async fn a_license_deactivates_five_devices_a_month() {
+    let shop = Shop::new();
+    shop.priced(&one_time(199)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let id = shop.bought(&bob, None).await;
+    let cycle = |n| {
+        let payments = shop.payments.clone();
+        let (bob, id) = (bob.clone(), id.clone());
+        async move {
+            payments.activate(&bob, &activation(&id, n)).await.unwrap();
+            payments.deactivate(&bob, &id, &device(n)).await
+        }
+    };
+    for n in 1..=5 {
+        assert_eq!(cycle(n).await, Ok(()));
+    }
+    assert_eq!(cycle(6).await, Err(account(AccountError::RateLimited)));
+    // Still in the 30-day window (they start every 30 days from 1970; START is 24 days in).
+    shop.world.clock.advance(5 * DAY);
+    assert_eq!(cycle(7).await, Err(account(AccountError::RateLimited)));
+    shop.world.clock.advance(30 * DAY);
+    assert_eq!(cycle(8).await, Ok(()));
+}
+
+#[tokio::test]
+async fn restoring_shows_each_devices_activation_and_last_refresh() {
+    let shop = Shop::new();
+    shop.priced(&one_time(199)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let id = shop.bought(&bob, None).await;
+    let activated = shop.world.clock.now();
+    shop.payments
+        .activate(&bob, &activation(&id, 1))
+        .await
+        .unwrap();
+    shop.payments
+        .activate(&bob, &activation(&id, 2))
+        .await
+        .unwrap();
+    shop.world.clock.advance(DAY);
+    let now = shop.world.clock.now();
+    let key = DeveloperKey::from_seed([2; 32]);
+    let request = refresh_request(&key, std::slice::from_ref(&id), "n1", now as u64);
+    assert_eq!(
+        shop.payments.refresh(&request).await.unwrap().tokens.len(),
+        1
+    );
+    let views = shop.payments.licenses(&bob).await.unwrap();
+    let seen: Vec<(String, i64, Option<i64>)> = views[0]
+        .devices
+        .iter()
+        .map(|d| (d.key.clone(), d.activated_at, d.refreshed_at))
+        .collect();
+    let mut want = vec![
+        (device(1), activated, None),
+        (device(2), activated, Some(now)),
+    ];
+    want.sort();
+    assert_eq!(seen, want);
+}
+
+#[tokio::test]
+async fn a_failing_database_is_an_internal_error() {
+    let shop = Shop::with_store(Arc::new(BrokenStore));
+    let principal = Principal {
+        account: Account {
+            id: "a".to_owned(),
+            totp_enabled: true,
+            ..Account::default()
+        },
+        token: Token {
+            id: "t".to_owned(),
+            account_id: "a".to_owned(),
+            hash: String::new(),
+            scopes: vec!["publish:*".to_owned()],
+            label: String::new(),
+            created_at: 0,
+            expires_at: None,
+        },
+    };
+    let internal = Err("internal");
+    let code = |e: Error| e.code();
+    let p = &shop.payments;
+    assert_eq!(p.price(ID).await.map(|_| "").map_err(code), internal);
+    let set = p.set_price(&principal, ID, &one_time(199)).await;
+    assert_eq!(set.map(|_| "").map_err(code), internal);
+    let checkout = p.checkout(&principal, ID, IP).await;
+    assert_eq!(checkout.map(|_| "").map_err(code), internal);
+    assert_eq!(
+        p.trial(&principal, ID).await.map(|_| "").map_err(code),
+        internal
+    );
+    assert_eq!(
+        p.licenses(&principal).await.map(|_| "").map_err(code),
+        internal
+    );
+    let activated = p.activate(&principal, &activation("lic_a", 1)).await;
+    assert_eq!(activated.map(|_| "").map_err(code), internal);
+    let deactivated = p.deactivate(&principal, "lic_a", &device(1)).await;
+    assert_eq!(deactivated.map(|_| "").map_err(code), internal);
+    let body = event("paid", "ev-1", "ord_a", None);
+    let hook = p.webhook(&signed(SECRET), &body).await;
+    assert_eq!(hook.map(|_| "").map_err(code), internal);
+    let key = DeveloperKey::from_seed([1; 32]);
+    let now = shop.world.clock.now() as u64;
+    let refresh = p
+        .refresh(&refresh_request(&key, &["lic_a".to_owned()], "n1", now))
+        .await;
+    assert_eq!(refresh.map(|_| "").map_err(code), internal);
+    assert_eq!(
+        p.revoke("lic_a", "refund").await.map(|_| "").map_err(code),
+        internal
+    );
+    assert_eq!(p.clean_up().await.map(|_| "").map_err(code), internal);
 }

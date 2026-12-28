@@ -16,6 +16,7 @@ use notcho_protocol::manifest::{Version, is_semver_range};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Principal};
+use crate::community;
 use crate::listings::{self, Listings, State};
 use crate::ports::{Clock, PortError, Random, Signer};
 use crate::store::StoreError;
@@ -24,7 +25,8 @@ pub mod store;
 pub mod vendor;
 
 pub use store::{
-    Cutover, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str, parse_kind,
+    Cutover, Device, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str,
+    parse_kind,
 };
 pub use vendor::{PaymentVendor, VendorEvent};
 
@@ -48,6 +50,8 @@ pub enum Error {
     Listing(listings::Error),
     /// The listing is free: nothing to buy or try.
     NotForSale,
+    /// The listing is the account's own.
+    OwnListing,
     /// The account holds a live license for what the listing sells now.
     AlreadyOwned,
     /// Paid to free, or subscription to one-time.
@@ -76,6 +80,7 @@ impl Error {
         match self {
             Self::Listing(error) => error.code(),
             Self::NotForSale => "not_for_sale",
+            Self::OwnListing => "own_listing",
             Self::AlreadyOwned => "already_owned",
             Self::PriceChangeRefused => "price_change_refused",
             Self::NoTrial => "no_trial",
@@ -94,6 +99,7 @@ impl Error {
         match self {
             Self::Listing(error) => error.message(),
             Self::NotForSale => "the listing is free".to_owned(),
+            Self::OwnListing => "you can't buy or try your own listing".to_owned(),
             Self::AlreadyOwned => "this account has a license for the listing".to_owned(),
             Self::PriceChangeRefused => {
                 "a price changes only forward: free to paid, one-time to subscription".to_owned()
@@ -221,8 +227,8 @@ pub struct LicenseView {
     pub versions: Option<String>,
     /// When its tokens stop; never for a purchase.
     pub expires: Option<i64>,
-    /// How many devices it is activated on.
-    pub devices: usize,
+    /// The devices it is activated on, by key.
+    pub devices: Vec<Device>,
 }
 
 /// A license a refresh gives no token for, and why: `revoked`, `expired` or `not_activated`.
@@ -344,8 +350,14 @@ impl Payments {
         Ok(pricing)
     }
 
-    /// The listing's price, unless it is free.
-    async fn paid(&self, id: &str) -> Result<Price> {
+    /// The listing's price, for `principal` to buy or try: not free, not delisted, not theirs.
+    async fn paid(&self, principal: &Principal, id: &str) -> Result<Price> {
+        if self.find(id).await?.account_id == principal.account.id {
+            return Err(Error::OwnListing);
+        }
+        if community::delisted(self.ports.store.as_ref(), id).await? {
+            return Err(accounts::Error::NotFound.into());
+        }
         let price = self.price(id).await?.price;
         if price.model == Model::Free {
             return Err(Error::NotForSale);
@@ -353,9 +365,11 @@ impl Payments {
         Ok(price)
     }
 
-    /// Starts buying listing `id`: an order, and the vendor's checkout for it.
-    pub async fn checkout(&self, principal: &Principal, id: &str) -> Result<Checkout> {
-        let price = self.paid(id).await?;
+    /// Starts buying listing `id` from address `ip`: an order, and the vendor's checkout for it.
+    /// Rate-limited per address and account.
+    pub async fn checkout(&self, principal: &Principal, id: &str, ip: &str) -> Result<Checkout> {
+        self.listings.market().count_checkout(principal, ip)?;
+        let price = self.paid(principal, id).await?;
         let account = &principal.account.id;
         let now = self.now();
         let held = self.ports.store.licenses_of(account).await?;
@@ -437,7 +451,7 @@ impl Payments {
 
     /// Starts the trial of listing `id` for the request's account, once.
     pub async fn trial(&self, principal: &Principal, id: &str) -> Result<LicenseView> {
-        let price = self.paid(id).await?;
+        let price = self.paid(principal, id).await?;
         let days = price.trial_days.ok_or(Error::NoTrial)?;
         let now = self.now();
         let license = Entitlement {
@@ -455,10 +469,10 @@ impl Payments {
         if !self.ports.store.insert_license(&license).await? {
             return Err(Error::TrialUsed);
         }
-        Ok(self.view(license, 0))
+        Ok(self.view(license, vec![]))
     }
 
-    fn view(&self, license: Entitlement, devices: usize) -> LicenseView {
+    fn view(&self, license: Entitlement, devices: Vec<Device>) -> LicenseView {
         LicenseView {
             expires: expires(&license),
             id: license.id,
@@ -475,7 +489,7 @@ impl Payments {
         let held = self.ports.store.licenses_of(&principal.account.id).await?;
         let mut views = Vec::with_capacity(held.len());
         for license in held.into_iter().filter(|l| l.revoked_at.is_none()) {
-            let devices = self.ports.store.devices(&license.id).await?.len();
+            let devices = self.ports.store.devices(&license.id).await?;
             views.push(self.view(license, devices));
         }
         Ok(views)
@@ -507,9 +521,7 @@ impl Payments {
         let device: PublicKey = (input.device.parse())
             .map_err(|_| invalid("device", "send the device key as ed25519:<base64url>"))?;
         let device = device.to_string();
-        let license = (self.ports.store.license(&input.license).await?)
-            .filter(|l| l.account_id == principal.account.id)
-            .ok_or(accounts::Error::NotFound)?;
+        let license = self.own(principal, &input.license).await?;
         let now = self.now();
         if ended(&license, now).is_some() {
             return Err(Error::Ended);
@@ -522,6 +534,24 @@ impl Payments {
             return Err(Error::DeviceLimit);
         }
         self.token(&license, &device, now).await
+    }
+
+    /// `principal`'s license `id`; another account's is not found.
+    async fn own(&self, principal: &Principal, id: &str) -> Result<Entitlement> {
+        Ok((self.ports.store.license(id).await?)
+            .filter(|l| l.account_id == principal.account.id)
+            .ok_or(accounts::Error::NotFound)?)
+    }
+
+    /// Removes `device` from the request's account's license `id`, freeing its slot; rate-limited
+    /// per license, so deactivating doesn't hand out tokens without limit.
+    pub async fn deactivate(&self, principal: &Principal, id: &str, device: &str) -> Result<()> {
+        self.own(principal, id).await?;
+        self.listings.market().count_deactivation(id)?;
+        if !self.ports.store.deactivate(id, device).await? {
+            return Err(accounts::Error::NotFound.into());
+        }
+        Ok(())
     }
 
     /// Fresh tokens for a device's licenses, from a request its key signed: within
@@ -549,7 +579,7 @@ impl Payments {
         for id in refresh.licenses {
             let license = store.license(&id).await?;
             let activated = match &license {
-                Some(l) => store.devices(&l.id).await?.contains(&device),
+                Some(l) => store.devices(&l.id).await?.iter().any(|d| d.key == device),
                 None => false,
             };
             let reason = match license.filter(|_| activated) {
@@ -559,6 +589,7 @@ impl Payments {
                         answer
                             .tokens
                             .push(self.token(&license, &device, now).await?);
+                        store.refreshed(&license.id, &device, now).await?;
                         None
                     }
                     reason => reason,

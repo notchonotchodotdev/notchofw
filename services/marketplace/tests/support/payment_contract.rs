@@ -1,10 +1,15 @@
 //! The `PaymentStore` contract (spec §3.2, Liskov): the in-memory fake and the Postgres store
 //! both pass it.
 
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::task::Poll;
+
 use notcho_core::license::Kind;
 use notcho_marketplace::listings::Kind as ListingKind;
 use notcho_marketplace::payments::{
-    Cutover, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str, parse_kind,
+    Cutover, Device, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str,
+    parse_kind,
 };
 use notcho_marketplace::store::Account;
 
@@ -54,6 +59,7 @@ pub async fn contract(store: &dyn PaymentStore) {
     prices(store).await;
     orders_and_licenses(store).await;
     activations(store).await;
+    racing_activations(store).await;
     events_and_nonces(store).await;
 }
 
@@ -211,10 +217,74 @@ async fn activations(store: &dyn PaymentStore) {
     // At the limit: a new device is refused, one activated again isn't.
     assert!(!store.activate("l1", "d3", 1, 2).await.unwrap());
     assert!(store.activate("l1", "d2", 2, 2).await.unwrap());
-    assert_eq!(store.devices("l1").await.unwrap(), ["d1", "d2"]);
+    let keys = |devices: Vec<Device>| devices.into_iter().map(|d| d.key).collect::<Vec<_>>();
+    assert_eq!(keys(store.devices("l1").await.unwrap()), ["d1", "d2"]);
     // Per license.
     assert!(store.activate("l0", "d3", 1, 2).await.unwrap());
-    assert_eq!(store.devices("l0").await.unwrap(), ["d3"]);
+    assert_eq!(keys(store.devices("l0").await.unwrap()), ["d3"]);
+
+    // A refresh is recorded per license and device; activating again keeps the first time.
+    store.refreshed("l1", "d2", 7).await.unwrap();
+    store.refreshed("l1", "d9", 7).await.unwrap();
+    let device = |key: &str, refreshed_at| Device {
+        key: key.to_owned(),
+        activated_at: 1,
+        refreshed_at,
+    };
+    assert_eq!(
+        store.devices("l1").await.unwrap(),
+        [device("d1", None), device("d2", Some(7))]
+    );
+    assert_eq!(store.devices("l0").await.unwrap(), [device("d3", None)]);
+
+    // Deactivating frees the slot, once.
+    assert!(store.deactivate("l1", "d2").await.unwrap());
+    assert!(!store.deactivate("l1", "d2").await.unwrap());
+    assert!(!store.deactivate("l0", "d1").await.unwrap());
+    assert_eq!(keys(store.devices("l1").await.unwrap()), ["d1"]);
+    assert!(store.activate("l1", "d3", 8, 2).await.unwrap());
+    assert_eq!(keys(store.devices("l0").await.unwrap()), ["d3"]);
+}
+
+/// Polls every future together on this task, so their store calls overlap; their outputs in order.
+async fn all<T>(mut futures: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>) -> Vec<T> {
+    let mut done: Vec<Option<T>> = futures.iter().map(|_| None).collect();
+    poll_fn(|cx| {
+        for (future, slot) in futures.iter_mut().zip(&mut done) {
+            if slot.is_none()
+                && let Poll::Ready(value) = future.as_mut().poll(cx)
+            {
+                *slot = Some(value);
+            }
+        }
+        if done.iter().all(Option::is_some) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    done.into_iter().map(Option::unwrap).collect()
+}
+
+/// Activations sent at the same time never pass the limit together; several rounds, so the
+/// Postgres pool has its connections open and the statements overlap.
+async fn racing_activations(store: &dyn PaymentStore) {
+    for round in 0..5 {
+        let id = format!("race{round}");
+        store
+            .insert_license(&license(&id, "p3", None, Kind::Purchase))
+            .await
+            .unwrap();
+        let devices: Vec<String> = (0..20).map(|n| format!("d{n}")).collect();
+        let racing = devices
+            .iter()
+            .map(|d| store.activate(&id, d, 1, 5))
+            .collect();
+        let won = all(racing).await;
+        assert_eq!(won.iter().filter(|w| *w.as_ref().unwrap()).count(), 5);
+        assert_eq!(store.devices(&id).await.unwrap().len(), 5);
+    }
 }
 
 async fn events_and_nonces(store: &dyn PaymentStore) {

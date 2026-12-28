@@ -10,8 +10,8 @@ use notcho_marketplace::accounts::Principal;
 use notcho_marketplace::community::CommunityStore;
 use notcho_marketplace::listings::{Kind, ListingInput, State};
 use notcho_marketplace::payments::{
-    Entitlement, Model, Order, PaymentPorts, PaymentStore, PaymentVendor, Payments, Price, Pricing,
-    VendorEvent,
+    Device, Entitlement, Model, Order, PaymentPorts, PaymentStore, PaymentVendor, Payments, Price,
+    Pricing, VendorEvent,
 };
 use notcho_marketplace::ports::{BoxFuture, PortError};
 use notcho_marketplace::store::{StoreError, StoreResult};
@@ -20,14 +20,15 @@ use serde_json::json;
 
 use super::listing_contract::version as record;
 use super::packages::key;
-use super::{FakeRandom, MemoryStore, START, World};
+use super::{BrokenStore, FakeRandom, MemoryStore, START, World};
 
 #[derive(Default)]
 pub struct PaymentData {
     prices: Vec<Pricing>,
     orders: Vec<Order>,
     licenses: Vec<Entitlement>,
-    activations: Vec<(String, String)>,
+    /// License id and device, in activation order.
+    activations: Vec<(String, Device)>,
     events: Vec<String>,
     nonces: Vec<(String, String, i64)>,
 }
@@ -161,30 +162,68 @@ impl PaymentStore for MemoryStore {
         &'a self,
         license: &'a str,
         device: &'a str,
-        _: i64,
+        at: i64,
         limit: i64,
     ) -> BoxFuture<'a, StoreResult<bool>> {
+        // One lock over the count and the insert: concurrent activations can't both pass.
         let mut data = self.pay();
-        let on = |(l, _): &&(String, String)| l == license;
-        let mine = data.activations.iter().filter(on).any(|(_, d)| d == device);
+        let on = |(l, _): &&(String, Device)| l == license;
+        let mine = data
+            .activations
+            .iter()
+            .filter(on)
+            .any(|(_, d)| d.key == device);
         let count = data.activations.iter().filter(on).count();
         let done = mine || i64::try_from(count).unwrap() < limit;
         if done && !mine {
-            data.activations
-                .push((license.to_owned(), device.to_owned()));
+            let device = Device {
+                key: device.to_owned(),
+                activated_at: at,
+                refreshed_at: None,
+            };
+            data.activations.push((license.to_owned(), device));
         }
         ready(Ok(done))
     }
 
-    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>> {
+    fn deactivate<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let count = data.activations.len();
+        data.activations
+            .retain(|(l, d)| !(l == license && d.key == device));
+        ready(Ok(data.activations.len() < count))
+    }
+
+    fn refreshed<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.pay();
+        for (_, d) in data
+            .activations
+            .iter_mut()
+            .filter(|(l, d)| l == license && d.key == device)
+        {
+            d.refreshed_at = Some(at);
+        }
+        ready(Ok(()))
+    }
+
+    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<Device>>> {
         let data = self.pay();
-        let mut devices: Vec<String> = data
+        let mut devices: Vec<Device> = data
             .activations
             .iter()
             .filter(|(l, _)| l == license)
             .map(|(_, d)| d.clone())
             .collect();
-        devices.sort();
+        devices.sort_by(|a, b| a.key.cmp(&b.key));
         ready(Ok(devices))
     }
 
@@ -227,6 +266,80 @@ impl PaymentStore for MemoryStore {
         let count = data.nonces.len();
         data.nonces.retain(|(_, _, at)| *at > before);
         ready(Ok((count - data.nonces.len()) as u64))
+    }
+}
+
+fn down<'a, T: Send + 'a>() -> BoxFuture<'a, StoreResult<T>> {
+    ready(Err(StoreError::Backend("database down".to_owned())))
+}
+
+/// The database down: every payment call fails.
+impl PaymentStore for BrokenStore {
+    fn price<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Pricing>>> {
+        down()
+    }
+    fn set_price<'a>(
+        &'a self,
+        _: &'a Pricing,
+        _: Option<Model>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn insert_order<'a>(&'a self, _: &'a Order) -> BoxFuture<'a, StoreResult<()>> {
+        down()
+    }
+    fn order<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Order>>> {
+        down()
+    }
+    fn insert_license<'a>(&'a self, _: &'a Entitlement) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn license<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Entitlement>>> {
+        down()
+    }
+    fn licenses_of<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        down()
+    }
+    fn renew<'a>(&'a self, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn revoke<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn activate<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: i64,
+        _: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn deactivate<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn refreshed<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<()>> {
+        down()
+    }
+    fn devices<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Device>>> {
+        down()
+    }
+    fn seen_event<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn record_event<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        down()
+    }
+    fn use_nonce<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn delete_nonces(&self, _: i64) -> BoxFuture<'_, StoreResult<u64>> {
+        down()
     }
 }
 
@@ -392,7 +505,12 @@ impl Shop {
     /// `buyer` bought `ID` (the vendor's `paid` event, with `period_end` for a subscription); the
     /// license's id.
     pub async fn bought(&self, buyer: &Principal, period_end: Option<i64>) -> String {
-        let order = self.payments.checkout(buyer, ID).await.unwrap().order;
+        let order = self
+            .payments
+            .checkout(buyer, ID, "192.0.2.1")
+            .await
+            .unwrap()
+            .order;
         let body = event("paid", &format!("ev-{order}"), &order, period_end);
         self.payments.webhook(&signed(SECRET), &body).await.unwrap();
         let held = self.store.licenses_of(&buyer.account.id).await.unwrap();
