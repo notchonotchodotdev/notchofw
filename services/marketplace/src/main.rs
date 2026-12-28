@@ -12,6 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         DohDns, FsBlobs, GitHubOAuth, MemoryLimiter, OsRandom, StderrMailer, SystemClock,
         http_client,
     };
+    use notcho_marketplace::clamav::ClamScan;
     use notcho_marketplace::listings::{ListingPorts, Listings};
     use notcho_marketplace::postgres::PgStore;
 
@@ -51,12 +52,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     });
+    let scanner = ClamScan {
+        program: std::env::var("MARKET_CLAMSCAN")
+            .unwrap_or_else(|_| "clamscan".to_owned())
+            .into(),
+    };
     let listings = ListingPorts {
         store,
         blobs: Arc::new(FsBlobs::new(var("MARKET_BLOBS")?)),
+        scanner: Arc::new(scanner),
         clock,
     };
-    let app = notcho_marketplace::http::api(Arc::new(Listings::new(listings, market)));
+    let listings = Arc::new(Listings::new(listings, market));
+    // The automated checks, on what was uploaded since the last run (NOT-479).
+    let checker = listings.clone();
+    tokio::spawn(async move {
+        let mut every_minute = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            every_minute.tick().await;
+            if let Err(error) = checker.run_checks().await {
+                eprintln!("checks failed: {error:?}");
+            }
+        }
+    });
+    let app = notcho_marketplace::http::api(listings);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     eprintln!("notcho-marketplace listening on {address}");
     // The connection's address is what sign-in links are limited by.

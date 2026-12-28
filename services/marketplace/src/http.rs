@@ -21,7 +21,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::accounts::{Error, Marketplace, OAuthError, Principal, ProfileChange};
-use crate::listings::{self, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search};
+use crate::listings::{self, Decision, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search};
 
 type Market = State<Arc<Marketplace>>;
 
@@ -409,6 +409,10 @@ pub fn api(listings: Arc<Listings>) -> Router {
             "/v1/listings/{id}/versions/{version}/builds/{os}",
             put(upload_build).layer(DefaultBodyLimit::max(MAX_BUILD)),
         )
+        .route("/v1/listings/{id}/uploads", get(uploads))
+        .route("/v1/review/queue", get(queue))
+        .route("/v1/review/{id}/{version}", get(review).post(decide))
+        .route("/v1/review/{id}/{version}/{os}", post(decide_build))
         .with_state(listings.clone());
     router(listings.market().clone()).merge(routes)
 }
@@ -421,7 +425,11 @@ impl IntoResponse for listings::Error {
                 StatusCode::BAD_REQUEST
             }
             Self::IdReserved(_) | Self::KeyNotLinked => StatusCode::FORBIDDEN,
-            Self::IdTaken | Self::VersionNotNewer | Self::BuildExists => StatusCode::CONFLICT,
+            Self::IdTaken
+            | Self::VersionNotNewer
+            | Self::BuildExists
+            | Self::NotInReview
+            | Self::VersionNotApproved => StatusCode::CONFLICT,
             Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
         };
         failure(status, self.code(), &self.message())
@@ -510,4 +518,52 @@ async fn upload_build(
         .upload_build(&principal, &id, &version, &os, &file, &bytes)
         .await?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+async fn uploads(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+) -> Result<Response, listings::Error> {
+    let versions = shop.uploads(&principal, &id).await?;
+    Ok(Json(json!({ "versions": versions })).into_response())
+}
+
+// The review queue (NOT-479).
+
+async fn queue(State(shop): Shop, Auth(principal): Auth) -> Result<Response, listings::Error> {
+    let queue = shop.queue(&principal).await?;
+    Ok(Json(json!({ "queue": queue })).into_response())
+}
+
+async fn review(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path((id, version)): Path<(String, String)>,
+) -> Result<Response, listings::Error> {
+    Ok(Json(shop.review(&principal, &id, &version).await?).into_response())
+}
+
+async fn decide(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path((id, version)): Path<(String, String)>,
+    Body(decision): Body<Decision>,
+) -> Result<Response, listings::Error> {
+    let view = shop
+        .decide(&principal, &id, &version, None, &decision)
+        .await?;
+    Ok(Json(view).into_response())
+}
+
+async fn decide_build(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path((id, version, os)): Path<(String, String, String)>,
+    Body(decision): Body<Decision>,
+) -> Result<Response, listings::Error> {
+    let view = shop
+        .decide(&principal, &id, &version, Some(&os), &decision)
+        .await?;
+    Ok(Json(view).into_response())
 }

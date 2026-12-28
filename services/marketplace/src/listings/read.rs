@@ -17,6 +17,16 @@ impl Listings {
     /// One version, in any state, with all its builds.
     pub async fn version(&self, id: &str, version: &str) -> Result<VersionView> {
         self.find(id).await?;
+        self.version_of(id, version, false).await
+    }
+
+    /// Version `version` of listing `id` with all its builds, and their reviews if `reviewed`.
+    pub(super) async fn version_of(
+        &self,
+        id: &str,
+        version: &str,
+        reviewed: bool,
+    ) -> Result<VersionView> {
         let found = self
             .ports
             .store
@@ -30,6 +40,7 @@ impl Listings {
                 .into_iter()
                 .filter(|b| b.version == version)
                 .collect(),
+            reviewed,
         ))
     }
 
@@ -61,34 +72,15 @@ impl Listings {
             .collect())
     }
 
-    async fn find(&self, id: &str) -> Result<Listing> {
-        Ok(self
-            .ports
-            .store
-            .listing(id)
-            .await?
-            .ok_or(accounts::Error::NotFound)?)
-    }
-
     /// `listing`'s public page.
     pub(super) async fn view(&self, listing: Listing) -> Result<ListingView> {
         let account = self.ports.store.account(&listing.account_id).await?;
         let account = account.unwrap_or_default();
         let mut versions = self.ports.store.versions(&listing.id).await?;
         versions.retain(|v| v.state == State::Published);
-        versions.sort_by_key(|v| Reverse(Version::parse(&v.version).ok()));
         let builds = self.ports.store.builds(&listing.id).await?;
-        let versions = versions
-            .into_iter()
-            .map(|v| {
-                let published = builds
-                    .iter()
-                    .filter(|b| b.version == v.version && b.state == State::Published)
-                    .cloned()
-                    .collect();
-                version_view(v, published)
-            })
-            .collect();
+        let published = |b: &AppBuild| b.state == State::Published;
+        let versions = newest_first(versions, &builds, published, false);
         Ok(ListingView {
             id: listing.id,
             kind: listing.kind,
@@ -110,8 +102,35 @@ impl Listings {
     }
 }
 
-pub(super) fn version_view(version: ListingVersion, builds: Vec<AppBuild>) -> VersionView {
+/// The views of `versions`, newest first, each with those of its `builds` that `keep` keeps.
+pub(super) fn newest_first(
+    mut versions: Vec<ListingVersion>,
+    builds: &[AppBuild],
+    keep: impl Fn(&AppBuild) -> bool,
+    reviewed: bool,
+) -> Vec<VersionView> {
+    versions.sort_by_key(|v| Reverse(Version::parse(&v.version).ok()));
+    versions
+        .into_iter()
+        .map(|v| {
+            let own = builds
+                .iter()
+                .filter(|b| b.version == v.version && keep(b))
+                .cloned()
+                .collect();
+            version_view(v, own, reviewed)
+        })
+        .collect()
+}
+
+/// `version`'s view with `builds`; with its review (reason and report) when `reviewed`.
+pub(super) fn version_view(
+    version: ListingVersion,
+    builds: Vec<AppBuild>,
+    reviewed: bool,
+) -> VersionView {
     VersionView {
+        review: reviewed.then(|| review(version.reason.clone(), version.report.as_deref())),
         manifest: serde_json::from_str(&version.manifest).unwrap_or_default(),
         version: version.version,
         state: version.state,
@@ -119,16 +138,27 @@ pub(super) fn version_view(version: ListingVersion, builds: Vec<AppBuild>) -> Ve
         size: version.size,
         developer: version.developer,
         created_at: version.created_at,
-        builds: builds.into_iter().map(build_view).collect(),
+        builds: builds
+            .into_iter()
+            .map(|b| build_view(b, reviewed))
+            .collect(),
     }
 }
 
-pub(super) fn build_view(build: AppBuild) -> BuildView {
+pub(super) fn build_view(build: AppBuild, reviewed: bool) -> BuildView {
     BuildView {
+        review: reviewed.then(|| review(build.reason.clone(), build.report.as_deref())),
         os: build.os,
         file: build.file,
         state: build.state,
         sha256: build.sha256,
         size: build.size,
+    }
+}
+
+fn review(reason: Option<String>, report: Option<&str>) -> Review {
+    Review {
+        reason,
+        report: report.and_then(|r| serde_json::from_str(r).ok()),
     }
 }

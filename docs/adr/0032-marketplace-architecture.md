@@ -76,6 +76,16 @@ Each version moves through these states: `uploaded → checking → rejected | q
 4. **Countersign** (NOT-480, T-2506). The signer takes the approved version's statement (which has the files' hashes), checks them against the quarantined bytes, signs `notcho-marketplace-v1\n` and the canonical statement, and writes `countersignature` into `notcho.sig`. Only `notcho.sig` changes, and the developer's signature stays valid, because it covers the other files, not the zip (ADR 0031: "Why hash the files"). The package is re-zipped and copied to `p/…`.
 5. **Publish.** The listing's catalog entry gets the version, the CDN path, `sha256` and `size`. The feed needs one more step: a countersigned package has new bytes, so the developer's feed must name its new `sha256` and `size`. `notcho publish --wait` (or a later `notcho publish --feed`) downloads the published package's hash, re-signs the feed locally with `notcho feed`, and uploads it. The marketplace can't sign the feed itself (ADR 0031).
 
+**Built (NOT-479, 2026-12-27).** Steps 2 and 3 are in `services/marketplace` (spec §5.5), with these deviations from the plan above:
+
+- The states are `pending` (uploaded, not yet checked; there is no separate draft, commit or `checking`), `in_review` (`queued` and `in review` are one: every version goes to a reviewer, Decisions 5), `rejected`, `approved` and `published`; `countersigned` comes with step 4. A version's package and each of its builds are reviewed and logged on their own, and a build is approved only after its version.
+- The worker is a function the service runs every minute over the store's `pending` rows, not a separate queue. The id, the version and the linked key are checked at upload, as before; the worker checks again that the package reads and its signature verifies.
+- The static scan's rule list (version 1) is `eval`, `Function`, addresses on hosts `network.hosts` doesn't declare, many escapes, long base64 runs and scripts over 1 MiB; there are no known-bad hashes yet.
+- The malware scan (ClamAV's `clamscan`) runs on packages too. A scan that can't run warns rather than holding the upload, since a reviewer sees every version.
+- For an app build, the bundled package must be the one uploaded for its version (until step 4, which changes it to the countersigned package), and only a zip is looked into; a disk image is left to the reviewer. The code signature, notarization and the bundle id and version against the manifest's `app` aren't checked yet.
+- The reviewer's diff is the permissions and network hosts against the last approved version; the pretty-printed source diff of `index.js` isn't built.
+- Reviewers are an account flag only an admin sets, in the database.
+
 **Standalone apps and the countersignature.** The plugin inside a standalone app is covered by the app's code signature, so the marketplace can't add a countersignature to it afterward. The proposed order is: publish the plugin first, receive the countersigned package (`notcho publish` saves it), run `notcho build --app` with that package, then publish the app build. Step 2 checks that the app bundles the approved package. That way, the handoff's host sees the marketplace's countersignature too.
 
 ### 5. The signed catalog, revocations and freshness

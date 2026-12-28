@@ -59,16 +59,18 @@ impl Listings {
             manifest: package.manifest,
             account_id: principal.account.id.clone(),
             created_at: self.ports.clock.now(),
+            report: None,
+            reason: None,
         };
         match self.ports.store.insert_version(&version).await {
             Err(StoreError::Conflict) => return Err(Error::VersionNotNewer),
             other => other?,
         }
-        Ok(version_view(version, Vec::new()))
+        Ok(version_view(version, Vec::new(), false))
     }
 
-    /// Keeps the app build `file` of `version` for `os` in quarantine, `pending`. Review checks
-    /// what is inside it (NOT-479).
+    /// Keeps the app build `file` of `version` for `os` in quarantine, `pending`. The automated
+    /// checks look inside it.
     pub async fn upload_build(
         &self,
         principal: &Principal,
@@ -121,12 +123,14 @@ impl Listings {
             size: size(bytes),
             blob,
             created_at: self.ports.clock.now(),
+            report: None,
+            reason: None,
         };
         match self.ports.store.insert_build(&build).await {
             Err(StoreError::Conflict) => return Err(Error::BuildExists),
             other => other?,
         }
-        Ok(build_view(build))
+        Ok(build_view(build, false))
     }
 
     /// Stores `bytes` at `quarantine/<hex SHA-256><extension>`; returns `sha256:<hex>` and the path.

@@ -687,6 +687,8 @@ async fn an_app_build_is_kept_in_quarantine_and_pending() {
             size: bytes.len() as i64,
             blob: path,
             created_at: world.clock.now(),
+            report: None,
+            reason: None,
         }]
     );
     // Each system once; a listing of both kinds takes builds too.
@@ -839,6 +841,8 @@ async fn catalog() -> World {
             size: 2,
             blob: "quarantine/b".to_owned(),
             created_at: 4,
+            report: None,
+            reason: None,
         };
         world.store.insert_build(&build).await.unwrap();
     }
@@ -1038,8 +1042,15 @@ fn kinds_and_states_read_back() {
         assert_eq!(Kind::parse(kind.as_str()), Some(kind));
     }
     assert_eq!(Kind::parse("theme"), None);
-    for state in [State::Pending, State::Published] {
+    for state in [
+        State::Pending,
+        State::InReview,
+        State::Rejected,
+        State::Approved,
+        State::Published,
+    ] {
         assert_eq!(State::parse(state.as_str()), Some(state));
+        assert_eq!(serde_json::to_value(state).unwrap(), state.as_str());
     }
     assert_eq!(State::parse("gone"), None);
 }
@@ -1091,6 +1102,16 @@ fn errors_have_stable_codes_and_messages() {
             Error::TooLarge(5),
             "too_large",
             "the upload is over 5 bytes",
+        ),
+        (
+            Error::NotInReview,
+            "not_in_review",
+            "only a version or build in review can be approved or rejected",
+        ),
+        (
+            Error::VersionNotApproved,
+            "version_not_approved",
+            "approve the version's package before its builds",
         ),
         (
             Error::Account(accounts::Error::NotFound),

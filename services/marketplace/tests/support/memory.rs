@@ -2,7 +2,9 @@
 
 use std::sync::Mutex;
 
-use notcho_marketplace::listings::{AppBuild, Listing, ListingQuery, ListingStore, ListingVersion};
+use notcho_marketplace::listings::{
+    AppBuild, Listing, ListingQuery, ListingStore, ListingVersion, Move, State,
+};
 use notcho_marketplace::ports::BoxFuture;
 use notcho_marketplace::store::{
     Account, DeviceGrant, LinkedKey, Secret, SecretKind, Store, StoreError, StoreResult, Token,
@@ -18,6 +20,7 @@ struct Data {
     listings: Vec<Listing>,
     versions: Vec<ListingVersion>,
     builds: Vec<AppBuild>,
+    log: Vec<Move>,
 }
 
 #[derive(Default)]
@@ -555,6 +558,96 @@ impl ListingStore for MemoryStore {
         builds.sort_by(|a, b| (&a.version, &a.os).cmp(&(&b.version, &b.os)));
         ready(Ok(builds))
     }
+
+    fn versions_in(&self, state: State) -> BoxFuture<'_, StoreResult<Vec<ListingVersion>>> {
+        let data = self.data.lock().unwrap();
+        let mut found: Vec<ListingVersion> = data
+            .versions
+            .iter()
+            .filter(|v| v.state == state)
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| {
+            (a.created_at, &a.listing_id, &a.version).cmp(&(
+                b.created_at,
+                &b.listing_id,
+                &b.version,
+            ))
+        });
+        ready(Ok(found))
+    }
+
+    fn builds_in(&self, state: State) -> BoxFuture<'_, StoreResult<Vec<AppBuild>>> {
+        let data = self.data.lock().unwrap();
+        let mut found: Vec<AppBuild> = data
+            .builds
+            .iter()
+            .filter(|b| b.state == state)
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| {
+            (a.created_at, &a.listing_id, &a.version, &a.os).cmp(&(
+                b.created_at,
+                &b.listing_id,
+                &b.version,
+                &b.os,
+            ))
+        });
+        ready(Ok(found))
+    }
+
+    fn transition<'a>(
+        &'a self,
+        change: &'a Move,
+        report: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.failing() {
+            return ready(Err(StoreError::Backend("database down".to_owned())));
+        }
+        if self.lost() {
+            return ready(Ok(false));
+        }
+        let mut data = self.data.lock().unwrap();
+        let is = |listing: &str, version: &str, state: State| {
+            listing == change.listing_id && version == change.version && state == change.from
+        };
+        let row = match &change.os {
+            None => data
+                .versions
+                .iter_mut()
+                .find(|v| is(&v.listing_id, &v.version, v.state))
+                .map(|v| (&mut v.state, &mut v.report, &mut v.reason)),
+            Some(os) => data
+                .builds
+                .iter_mut()
+                .find(|b| is(&b.listing_id, &b.version, b.state) && &b.os == os)
+                .map(|b| (&mut b.state, &mut b.report, &mut b.reason)),
+        };
+        let Some((state, kept, reason)) = row else {
+            return ready(Ok(false));
+        };
+        *state = change.to;
+        if let Some(report) = report {
+            *kept = Some(report.to_owned());
+        }
+        reason.clone_from(&change.reason);
+        data.log.push(change.clone());
+        ready(Ok(true))
+    }
+
+    fn log<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Vec<Move>>> {
+        let data = self.data.lock().unwrap();
+        ready(Ok(data
+            .log
+            .iter()
+            .filter(|m| m.listing_id == listing && m.version == version)
+            .cloned()
+            .collect()))
+    }
 }
 
 /// A store whose database is down: every call fails.
@@ -712,6 +805,22 @@ impl ListingStore for BrokenStore {
         broken()
     }
     fn builds<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<AppBuild>>> {
+        broken()
+    }
+    fn versions_in(&self, _: State) -> BoxFuture<'_, StoreResult<Vec<ListingVersion>>> {
+        broken()
+    }
+    fn builds_in(&self, _: State) -> BoxFuture<'_, StoreResult<Vec<AppBuild>>> {
+        broken()
+    }
+    fn transition<'a>(
+        &'a self,
+        _: &'a Move,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn log<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Move>>> {
         broken()
     }
 }

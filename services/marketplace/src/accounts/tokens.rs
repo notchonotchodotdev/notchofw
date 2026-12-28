@@ -68,4 +68,16 @@ impl Marketplace {
         }
         Ok(())
     }
+
+    /// Whether the request may review uploads: a session (not an API token) of a reviewer
+    /// account with TOTP on.
+    pub fn may_review(&self, principal: &Principal) -> Result<()> {
+        if !Self::session_of(principal)?.reviewer {
+            return Err(Error::Forbidden);
+        }
+        if !principal.account.totp_enabled {
+            return Err(Error::SecondFactorRequired);
+        }
+        Ok(())
+    }
 }

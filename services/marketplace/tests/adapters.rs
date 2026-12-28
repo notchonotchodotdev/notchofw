@@ -10,9 +10,12 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use notcho_marketplace::adapters::{
-    DohDns, GitHubOAuth, OsRandom, StderrMailer, SystemClock, USER_AGENT, http_client,
+    DohDns, GitHubOAuth, OsRandom, StderrMailer, SystemClock, USER_AGENT, clamscan_verdict,
+    http_client,
 };
-use notcho_marketplace::ports::{Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random};
+use notcho_marketplace::ports::{
+    Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random, Verdict,
+};
 use serde_json::{Value, json};
 
 /// What the fake GitHub received, and how it answers.
@@ -233,5 +236,28 @@ async fn the_stderr_mailer_accepts_every_link() {
             .send_sign_in_link("ada@example.com", "https://x/sign-in?token=t")
             .await,
         Ok(())
+    );
+}
+
+#[test]
+fn clamscan_answers_read_as_verdicts() {
+    // clamscan exits 0 when clean, 1 when it found something, 2 on an error.
+    assert_eq!(clamscan_verdict(Some(0), ""), Ok(Verdict::Clean));
+    assert_eq!(
+        clamscan_verdict(Some(1), "stdin: Eicar-Test-Signature FOUND\n"),
+        Ok(Verdict::Infected("Eicar-Test-Signature".to_owned()))
+    );
+    assert_eq!(
+        clamscan_verdict(Some(1), "something else\n"),
+        Ok(Verdict::Infected("something else".to_owned()))
+    );
+    assert_eq!(
+        clamscan_verdict(Some(2), "boom"),
+        Err(PortError("clamscan failed (exit 2)".to_owned()))
+    );
+    // Killed by a signal: no exit code.
+    assert_eq!(
+        clamscan_verdict(None, ""),
+        Err(PortError("clamscan failed (exit none)".to_owned()))
     );
 }

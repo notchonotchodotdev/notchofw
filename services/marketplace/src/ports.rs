@@ -1,5 +1,5 @@
-//! The ports the account logic depends on (spec §3.2): the clock, randomness, mail, GitHub, DNS
-//! and rate limits. Real adapters are in [`crate::adapters`]; the tests use fakes.
+//! The ports the account logic depends on (spec §3.2): the clock, randomness, mail, GitHub, DNS,
+//! rate limits and the malware scanner. Real adapters are in [`crate::adapters`]; the tests use fakes.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -71,4 +71,17 @@ pub trait Limiter: Send + Sync {
     fn hit(&self, key: &str, limit: u32, window: i64) -> bool;
     /// Forgets the counts whose window has ended.
     fn prune(&self);
+}
+
+/// What a malware scan found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Clean,
+    /// Malware, by the scanner's name for it.
+    Infected(String),
+}
+
+/// Scans a file for malware: ClamAV (ADR 0032, Decisions 11).
+pub trait Scanner: Send + Sync {
+    fn scan<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<Verdict, PortError>>;
 }

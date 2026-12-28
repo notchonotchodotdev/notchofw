@@ -66,6 +66,7 @@ async fn accounts(store: &dyn Store) {
         totp_secret: Some(vec![1, 2, 3]),
         totp_enabled: true,
         totp_last_step: 42,
+        reviewer: true,
         created_at: 5,
     };
     store.insert_account(&full).await.unwrap();

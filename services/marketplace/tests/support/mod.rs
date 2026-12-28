@@ -2,6 +2,7 @@
 //! tests) and a `World` that wires them into a `Marketplace`.
 #![allow(dead_code, unused_imports)] // Each test binary uses part of the support.
 
+pub mod api;
 pub mod contract;
 pub mod listing_contract;
 pub mod memory;
@@ -16,9 +17,9 @@ use notcho_marketplace::accounts::{Marketplace, Ports, Principal};
 use notcho_marketplace::adapters::MemoryLimiter;
 use notcho_marketplace::listings::{ListingPorts, ListingStore, Listings};
 use notcho_marketplace::ports::{
-    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random,
+    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random, Scanner, Verdict,
 };
-use notcho_marketplace::store::Store;
+use notcho_marketplace::store::{Account, Store};
 
 pub use memory::{BrokenStore, MemoryStore};
 
@@ -177,10 +178,38 @@ impl Blobs for MemoryBlobs {
     }
 }
 
+/// Finds `EICAR` in a file, or a file named in `infected` (by its `sha256:` hash), as the malware
+/// `Eicar-Test-Signature`; fails when `down`.
+#[derive(Default)]
+pub struct FakeScanner {
+    pub down: std::sync::atomic::AtomicBool,
+    pub infected: Mutex<Vec<String>>,
+}
+
+impl Scanner for FakeScanner {
+    fn scan<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<Verdict, PortError>> {
+        let result = if self.down.load(Ordering::SeqCst) {
+            Err(PortError("scanner down".to_owned()))
+        } else if bytes.windows(5).any(|w| w == b"EICAR")
+            || self
+                .infected
+                .lock()
+                .unwrap()
+                .contains(&notcho_core::signature::hash(bytes))
+        {
+            Ok(Verdict::Infected("Eicar-Test-Signature".to_owned()))
+        } else {
+            Ok(Verdict::Clean)
+        };
+        Box::pin(std::future::ready(result))
+    }
+}
+
 pub struct World {
     pub market: Arc<Marketplace>,
     pub listings: Arc<Listings>,
     pub blobs: Arc<MemoryBlobs>,
+    pub scanner: Arc<FakeScanner>,
     pub store: Arc<dyn ListingStore>,
     pub clock: Arc<FakeClock>,
     pub mailer: Arc<FakeMailer>,
@@ -200,6 +229,7 @@ impl World {
         let github = Arc::new(FakeGitHub::default());
         let dns = Arc::new(FakeDns::default());
         let blobs = Arc::new(MemoryBlobs::default());
+        let scanner = Arc::new(FakeScanner::default());
         let limiter = Arc::new(MemoryLimiter::new(clock.clone()));
         let ports = Ports {
             store: store.clone(),
@@ -214,12 +244,14 @@ impl World {
         let listings = ListingPorts {
             store: store.clone(),
             blobs: blobs.clone(),
+            scanner: scanner.clone(),
             clock: clock.clone(),
         };
         Self {
             listings: Arc::new(Listings::new(listings, market.clone())),
             market,
             blobs,
+            scanner,
             store,
             clock,
             mailer,
@@ -310,6 +342,21 @@ impl World {
             .unwrap();
         self.clock.advance(30);
         made.token
+    }
+
+    /// A reviewer (`email`, TOTP on), granted as an admin would, in the database; returns the
+    /// session's principal.
+    pub async fn reviewer(&self, email: &str) -> Principal {
+        let account = Account {
+            id: format!("reviewer-{email}"),
+            email: Some(email.to_owned()),
+            reviewer: true,
+            created_at: START,
+            ..Account::default()
+        };
+        self.store.insert_account(&account).await.unwrap();
+        let (session, _) = self.developer(email).await;
+        self.principal(&session).await
     }
 
     /// Marks `account` as having verified `domain`.

@@ -5,78 +5,17 @@ mod support;
 
 use std::sync::Arc;
 
-use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use http_body_util::{BodyExt, Channel};
-use notcho_marketplace::http::api;
+use http_body_util::Channel;
 use notcho_marketplace::listings::{MAX_PACKAGE, State};
 use serde_json::{Value, json};
+use support::api::Api;
 use support::listing_contract::version as record;
 use support::packages::{key, manifest, signed, unsigned};
 use support::{BrokenStore, World};
-use tower::ServiceExt;
 
 const ID: &str = "com.example.focus";
-
-struct Api {
-    world: World,
-    app: Router,
-}
-
-impl Api {
-    fn of(world: World) -> Self {
-        let app = api(world.listings.clone());
-        Self { world, app }
-    }
-
-    async fn send(&self, request: Request<Body>) -> (StatusCode, Value) {
-        let response = self.app.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let body = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).unwrap()
-        };
-        (status, body)
-    }
-
-    async fn call(
-        &self,
-        method: Method,
-        path: &str,
-        token: Option<&str>,
-        body: Body,
-    ) -> (StatusCode, Value) {
-        let mut request = Request::builder().method(method).uri(path);
-        if let Some(token) = token {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-        }
-        self.send(request.body(body).unwrap()).await
-    }
-
-    async fn json(
-        &self,
-        method: Method,
-        path: &str,
-        token: &str,
-        body: &Value,
-    ) -> (StatusCode, Value) {
-        let request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        self.send(request).await
-    }
-
-    async fn get(&self, path: &str) -> (StatusCode, Value) {
-        self.call(Method::GET, path, None, Body::empty()).await
-    }
-}
 
 fn listing_body() -> Value {
     json!({ "kind": "app", "name": "Focus", "summary": "Keeps you on task", "categories": ["focus"] })

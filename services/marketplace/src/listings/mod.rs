@@ -2,7 +2,8 @@
 //! standalone apps. A listing claims its plugin id, first come first served unless the id falls
 //! under a domain another account verified. Its owner uploads signed packages, and app builds for
 //! a version; each is checked with `notcho_core`, kept in quarantine under its hash and recorded
-//! `pending` for review (NOT-479). The public reads show only what was published.
+//! `pending`. The automated checks ([`Listings::run_checks`]) move it to `in_review` or reject it,
+//! and a reviewer approves or rejects it (NOT-479). The public reads show only what was published.
 
 use std::sync::Arc;
 
@@ -10,16 +11,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::accounts::{self, Marketplace, Principal};
-use crate::ports::{Blobs, Clock, PortError};
+use crate::ports::{Blobs, Clock, PortError, Scanner};
 use crate::store::StoreError;
 
+mod checks;
 mod read;
 use read::{build_view, version_view};
+mod review;
 pub mod store;
 mod upload;
 mod write;
 
-pub use store::{ListingQuery, ListingStore};
+pub use checks::{CHECKS_ACTOR, RULES, scan_code};
+pub use review::{Decision, QueueItem, ReviewView};
+pub use store::{ListingQuery, ListingStore, Move};
 
 /// The largest plugin package (spec §12.1).
 pub const MAX_PACKAGE: usize = notcho_core::package::MAX_COMPRESSED as usize;
@@ -67,12 +72,19 @@ impl Kind {
     }
 }
 
-/// Where a version or a build is in review (ADR 0032 §4). Review adds the states between.
+/// Where a version or a build is in review (ADR 0032 §4): `pending` → `in_review` (or
+/// `rejected` by the automated checks) → `approved` or `rejected` by a reviewer → `published`
+/// (NOT-480).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum State {
-    /// Uploaded and checked, waiting for review.
+    /// Uploaded, waiting for the automated checks.
     Pending,
+    /// Checked, waiting for a reviewer.
+    InReview,
+    Rejected,
+    /// A reviewer approved it; it waits to be countersigned and published (NOT-480).
+    Approved,
     Published,
 }
 
@@ -81,15 +93,24 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
+            Self::InReview => "in_review",
+            Self::Rejected => "rejected",
+            Self::Approved => "approved",
             Self::Published => "published",
         }
     }
 
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        [Self::Pending, Self::Published]
-            .into_iter()
-            .find(|state| state.as_str() == text)
+        [
+            Self::Pending,
+            Self::InReview,
+            Self::Rejected,
+            Self::Approved,
+            Self::Published,
+        ]
+        .into_iter()
+        .find(|state| state.as_str() == text)
     }
 }
 
@@ -133,6 +154,10 @@ pub struct ListingVersion {
     /// Who uploaded it.
     pub account_id: String,
     pub created_at: i64,
+    /// The automated checks' report (JSON), once they ran.
+    pub report: Option<String>,
+    /// Why it was rejected; the developer sees it.
+    pub reason: Option<String>,
 }
 
 /// An uploaded standalone app build of a version, for one OS.
@@ -148,6 +173,8 @@ pub struct AppBuild {
     pub size: i64,
     pub blob: String,
     pub created_at: i64,
+    pub report: Option<String>,
+    pub reason: Option<String>,
 }
 
 /// A listing's metadata, as its owner sends it. Every field is replaced.
@@ -184,13 +211,26 @@ pub struct DeveloperView {
     pub verified_domain: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What the developer and reviewers see of a version's or a build's review.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Review {
+    pub reason: Option<String>,
+    /// The automated checks' report: `rules` (their version), `checks` (each `name`, `outcome`
+    /// `pass`, `warn` or `fail`, and `detail`) and, for a package that reads, `diff` (its
+    /// permissions and hosts against the last approved version).
+    pub report: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BuildView {
     pub os: String,
     pub file: String,
     pub state: State,
     pub sha256: String,
     pub size: i64,
+    /// Only for the owner and reviewers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -204,6 +244,9 @@ pub struct VersionView {
     pub manifest: Value,
     pub created_at: i64,
     pub builds: Vec<BuildView>,
+    /// Only for the owner and reviewers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -257,6 +300,10 @@ pub enum Error {
     BuildExists,
     /// Over the limit, in bytes.
     TooLarge(usize),
+    /// A reviewer decided something that isn't in review.
+    NotInReview,
+    /// A build was approved before its version's package.
+    VersionNotApproved,
 }
 
 impl Error {
@@ -273,6 +320,8 @@ impl Error {
             Self::VersionNotNewer => "version_not_newer",
             Self::BuildExists => "build_exists",
             Self::TooLarge(_) => "too_large",
+            Self::NotInReview => "not_in_review",
+            Self::VersionNotApproved => "version_not_approved",
         }
     }
 
@@ -296,6 +345,12 @@ impl Error {
             }
             Self::BuildExists => "this version has a build for that system".to_owned(),
             Self::TooLarge(most) => format!("the upload is over {most} bytes"),
+            Self::NotInReview => {
+                "only a version or build in review can be approved or rejected".to_owned()
+            }
+            Self::VersionNotApproved => {
+                "approve the version's package before its builds".to_owned()
+            }
         }
     }
 }
@@ -328,6 +383,7 @@ fn invalid(field: &'static str, why: &'static str) -> Error {
 pub struct ListingPorts {
     pub store: Arc<dyn ListingStore>,
     pub blobs: Arc<dyn Blobs>,
+    pub scanner: Arc<dyn Scanner>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -349,15 +405,19 @@ impl Listings {
         &self.market
     }
 
-    /// The listing `id`, if the request may publish it and its account owns it.
-    async fn owned(&self, principal: &Principal, id: &str) -> Result<Listing> {
-        self.market.may_publish(principal, id)?;
-        let listing = self
+    async fn find(&self, id: &str) -> Result<Listing> {
+        Ok(self
             .ports
             .store
             .listing(id)
             .await?
-            .ok_or(accounts::Error::NotFound)?;
+            .ok_or(accounts::Error::NotFound)?)
+    }
+
+    /// The listing `id`, if the request may publish it and its account owns it.
+    async fn owned(&self, principal: &Principal, id: &str) -> Result<Listing> {
+        self.market.may_publish(principal, id)?;
+        let listing = self.find(id).await?;
         if listing.account_id == principal.account.id {
             Ok(listing)
         } else {

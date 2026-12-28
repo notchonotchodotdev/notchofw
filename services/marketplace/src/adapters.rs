@@ -1,5 +1,6 @@
 //! The real adapters behind [`crate::ports`]: the system clock, the OS's randomness, GitHub's OAuth
-//! API, DNS over HTTPS, the blob store's folder and rate limits in memory. The HTTP ones take their base URLs, so the tests point them at a local
+//! API, DNS over HTTPS, the blob store's folder, rate limits in memory and what `clamscan` answers
+//! (the process itself is run by [`crate::clamav`]). The HTTP ones take their base URLs, so the tests point them at a local
 //! server.
 
 use std::collections::HashMap;
@@ -12,7 +13,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::ports::{
-    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random,
+    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random, Verdict,
 };
 
 /// Sent with every request (ADR 0032 §7 names clients `notcho/<version>`).
@@ -323,5 +324,23 @@ impl Limiter for MemoryLimiter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|_, (_, ends)| *ends > now);
+    }
+}
+
+/// What `clamscan`'s exit code and output mean: 0 clean, 1 infected (named on its
+/// `stdin: <name> FOUND` line), anything else (2, or killed) a failure.
+pub fn clamscan_verdict(code: Option<i32>, stdout: &str) -> Result<Verdict, PortError> {
+    match code {
+        Some(0) => Ok(Verdict::Clean),
+        Some(1) => {
+            let line = stdout.lines().next().unwrap_or_default();
+            let name = line.strip_prefix("stdin: ").unwrap_or(line);
+            let name = name.strip_suffix(" FOUND").unwrap_or(name);
+            Ok(Verdict::Infected(name.to_owned()))
+        }
+        other => {
+            let code = other.map_or_else(|| "none".to_owned(), |c| c.to_string());
+            Err(PortError(format!("clamscan failed (exit {code})")))
+        }
     }
 }

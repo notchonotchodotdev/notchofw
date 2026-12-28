@@ -24,14 +24,8 @@ pub fn manifest(id: &str, version: &str) -> Value {
 
 /// A zip of `files`.
 pub fn zip(files: &[(&str, &str)]) -> Vec<u8> {
-    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, data) in files {
-        writer
-            .start_file(*name, SimpleFileOptions::default())
-            .unwrap();
-        writer.write_all(data.as_bytes()).unwrap();
-    }
-    writer.finish().unwrap().into_inner()
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (*n, d.as_bytes())).collect();
+    zip_bytes(&files)
 }
 
 /// `manifest`'s package, unsigned.
@@ -44,7 +38,17 @@ pub fn unsigned(manifest: &Value) -> Vec<u8> {
 
 /// `manifest`'s package signed by `key`, carrying `rotations`.
 pub fn signed_with(manifest: &Value, key: &DeveloperKey, rotations: Vec<Rotation>) -> Vec<u8> {
-    let bare = unsigned(manifest);
+    signed_code(manifest, "export default {}", key, rotations)
+}
+
+/// `manifest`'s package with `code` as `index.js`, signed by `key`, carrying `rotations`.
+pub fn signed_code(
+    manifest: &Value,
+    code: &str,
+    key: &DeveloperKey,
+    rotations: Vec<Rotation>,
+) -> Vec<u8> {
+    let bare = zip(&[("notcho.json", &manifest.to_string()), ("index.js", code)]);
     let (package, _) = read_package_file_and_signature(&mut Cursor::new(bare)).unwrap();
     let id = manifest["id"].as_str().unwrap();
     let version = manifest["version"].as_str().unwrap();
@@ -52,9 +56,21 @@ pub fn signed_with(manifest: &Value, key: &DeveloperKey, rotations: Vec<Rotation
     file.rotations = rotations;
     zip(&[
         ("notcho.json", &manifest.to_string()),
-        ("index.js", "export default {}"),
+        ("index.js", code),
         ("notcho.sig", &file.to_json()),
     ])
+}
+
+/// A zip of `files` given as bytes.
+pub fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in files {
+        writer
+            .start_file(*name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
 }
 
 /// The package of `id` at `version`, signed by `key`.

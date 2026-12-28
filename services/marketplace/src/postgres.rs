@@ -8,7 +8,9 @@ use sqlx::postgres::{PgArguments, PgPool, PgRow};
 use sqlx::query::Query;
 use sqlx::{Postgres, Row, SqlStr};
 
-use crate::listings::{AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, State};
+use crate::listings::{
+    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, State,
+};
 use crate::ports::BoxFuture;
 use crate::store::{
     Account, DeviceGrant, LinkedKey, Secret, SecretKind, Store, StoreError, StoreResult, Token,
@@ -32,6 +34,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "hardening",
         include_str!("../migrations/0003_hardening.sql"),
     ),
+    (4, "review", include_str!("../migrations/0004_review.sql")),
 ];
 
 fn migrator() -> Migrator {
@@ -91,6 +94,7 @@ fn account(row: &PgRow) -> Result<Account, sqlx::Error> {
         totp_secret: row.try_get("totp_secret")?,
         totp_enabled: row.try_get("totp_enabled")?,
         totp_last_step: row.try_get("totp_last_step")?,
+        reviewer: row.try_get("reviewer")?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -132,7 +136,7 @@ fn key(row: &PgRow) -> Result<LinkedKey, sqlx::Error> {
 macro_rules! account_columns {
     () => {
         "id, email, display_name, website, github_id, github_login, domain, domain_token, \
-         domain_verified, totp_secret, totp_enabled, totp_last_step, created_at"
+         domain_verified, totp_secret, totp_enabled, totp_last_step, created_at, reviewer"
     };
 }
 
@@ -164,6 +168,7 @@ impl PgStore {
             .bind(a.totp_enabled)
             .bind(a.totp_last_step)
             .bind(a.created_at)
+            .bind(a.reviewer)
             .execute(&self.0)
             .await
             .map_err(store_error)?;
@@ -177,7 +182,7 @@ impl Store for PgStore {
             concat!(
                 "INSERT INTO accounts (",
                 account_columns!(),
-                ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)"
+                ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"
             ),
             account,
         ))
@@ -625,6 +630,8 @@ fn listing_version(row: &PgRow) -> Result<ListingVersion, sqlx::Error> {
         manifest: row.try_get("manifest")?,
         account_id: row.try_get("account_id")?,
         created_at: row.try_get("created_at")?,
+        report: row.try_get("report")?,
+        reason: row.try_get("reason")?,
     })
 }
 
@@ -639,6 +646,21 @@ fn app_build(row: &PgRow) -> Result<AppBuild, sqlx::Error> {
         size: row.try_get("size")?,
         blob: row.try_get("blob")?,
         created_at: row.try_get("created_at")?,
+        report: row.try_get("report")?,
+        reason: row.try_get("reason")?,
+    })
+}
+
+fn moved(row: &PgRow) -> Result<Move, sqlx::Error> {
+    Ok(Move {
+        listing_id: row.try_get("listing_id")?,
+        version: row.try_get("version")?,
+        os: row.try_get("os")?,
+        from: parsed(row, "from_state", State::parse)?,
+        to: parsed(row, "to_state", State::parse)?,
+        actor: row.try_get("actor")?,
+        reason: row.try_get("reason")?,
+        at: row.try_get("moved_at")?,
     })
 }
 
@@ -768,7 +790,8 @@ impl ListingStore for PgStore {
         Box::pin(self.execute(
             sqlx::query(
                 "INSERT INTO listing_versions (listing_id, version, state, sha256, size, blob, developer, \
-                 manifest, account_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                 manifest, account_id, created_at, report, reason) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
             .bind(&v.listing_id)
             .bind(&v.version)
@@ -779,7 +802,9 @@ impl ListingStore for PgStore {
             .bind(&v.developer)
             .bind(&v.manifest)
             .bind(&v.account_id)
-            .bind(v.created_at),
+            .bind(v.created_at)
+            .bind(&v.report)
+            .bind(&v.reason),
         ))
     }
 
@@ -813,8 +838,8 @@ impl ListingStore for PgStore {
     fn insert_build<'a>(&'a self, b: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>> {
         Box::pin(self.execute(
             sqlx::query(
-                "INSERT INTO app_builds (listing_id, version, os, file, state, sha256, size, blob, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                "INSERT INTO app_builds (listing_id, version, os, file, state, sha256, size, blob, created_at, \
+                 report, reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
             )
             .bind(&b.listing_id)
             .bind(&b.version)
@@ -824,7 +849,9 @@ impl ListingStore for PgStore {
             .bind(&b.sha256)
             .bind(b.size)
             .bind(&b.blob)
-            .bind(b.created_at),
+            .bind(b.created_at)
+            .bind(&b.report)
+            .bind(&b.reason),
         ))
     }
 
@@ -836,5 +863,81 @@ impl ListingStore for PgStore {
             .bind(listing),
             app_build,
         ))
+    }
+
+    fn versions_in(&self, state: State) -> BoxFuture<'_, StoreResult<Vec<ListingVersion>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT * FROM listing_versions WHERE state = $1 \
+                 ORDER BY created_at, listing_id COLLATE \"C\", version COLLATE \"C\"",
+                )
+                .bind(state.as_str()),
+                listing_version,
+            ),
+        )
+    }
+
+    fn builds_in(&self, state: State) -> BoxFuture<'_, StoreResult<Vec<AppBuild>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT * FROM app_builds WHERE state = $1 ORDER BY created_at, \
+                 listing_id COLLATE \"C\", version COLLATE \"C\", os COLLATE \"C\"",
+                )
+                .bind(state.as_str()),
+                app_build,
+            ),
+        )
+    }
+
+    fn transition<'a>(
+        &'a self,
+        m: &'a Move,
+        report: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        // One statement: the row changes and the log row is appended together, or neither.
+        let sql = if m.os.is_some() {
+            "WITH moved AS (UPDATE app_builds SET state = $5, reason = $7, report = COALESCE($9, report) \
+             WHERE listing_id = $1 AND version = $2 AND os = $3 AND state = $4 RETURNING 1) \
+             INSERT INTO review_log (listing_id, version, os, from_state, to_state, actor, reason, moved_at) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8 FROM moved"
+        } else {
+            "WITH moved AS (UPDATE listing_versions SET state = $5, reason = $7, report = COALESCE($9, report) \
+             WHERE listing_id = $1 AND version = $2 AND $3::TEXT IS NULL AND state = $4 RETURNING 1) \
+             INSERT INTO review_log (listing_id, version, os, from_state, to_state, actor, reason, moved_at) \
+             SELECT $1, $2, $3, $4, $5, $6, $7, $8 FROM moved"
+        };
+        Box::pin(
+            self.changed(
+                sqlx::query(sql)
+                    .bind(&m.listing_id)
+                    .bind(&m.version)
+                    .bind(&m.os)
+                    .bind(m.from.as_str())
+                    .bind(m.to.as_str())
+                    .bind(&m.actor)
+                    .bind(&m.reason)
+                    .bind(m.at)
+                    .bind(report),
+            ),
+        )
+    }
+
+    fn log<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Vec<Move>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT * FROM review_log WHERE listing_id = $1 AND version = $2 ORDER BY id",
+                )
+                .bind(listing)
+                .bind(version),
+                moved,
+            ),
+        )
     }
 }

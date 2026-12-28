@@ -1,10 +1,12 @@
 //! The `ListingStore` port: what the listing rules keep, beside the account data. The Postgres
 //! store and the tests' in-memory fake pass the same contract (`tests/support/listing_contract.rs`).
 
+use serde::Serialize;
+
 use crate::ports::BoxFuture;
 use crate::store::{Store, StoreResult};
 
-use super::{AppBuild, Kind, Listing, ListingVersion};
+use super::{AppBuild, Kind, Listing, ListingVersion, State};
 
 /// Which listings a search returns, a page at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +17,25 @@ pub struct ListingQuery {
     pub category: Option<String>,
     pub offset: i64,
     pub limit: i64,
+}
+
+/// A version (or, with `os`, one of its builds) moved from one review state to another: a row of
+/// the append-only review log (ADR 0032 §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Move {
+    #[serde(skip)]
+    pub listing_id: String,
+    #[serde(skip)]
+    pub version: String,
+    /// The build's OS; none for the package.
+    pub os: Option<String>,
+    pub from: State,
+    pub to: State,
+    /// An account id, or [`super::CHECKS_ACTOR`] for the automated checks.
+    pub actor: String,
+    /// Why it was rejected, or a reviewer's note.
+    pub reason: Option<String>,
+    pub at: i64,
 }
 
 /// Listings, their versions and app builds.
@@ -45,4 +66,23 @@ pub trait ListingStore: Store {
     fn insert_build<'a>(&'a self, build: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>>;
     /// The listing's app builds, by version, then OS.
     fn builds<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<AppBuild>>>;
+
+    /// Every version in `state`, oldest first (then by listing and version): the review queues.
+    fn versions_in(&self, state: State) -> BoxFuture<'_, StoreResult<Vec<ListingVersion>>>;
+    /// Every build in `state`, oldest first (then by listing, version and OS).
+    fn builds_in(&self, state: State) -> BoxFuture<'_, StoreResult<Vec<AppBuild>>>;
+    /// Makes `change` if the version (or build) is still in `change.from`: sets its state and
+    /// reason (and its report, when given) and appends `change` to the log, at once. Whether it
+    /// did, so of two workers or reviewers, one wins.
+    fn transition<'a>(
+        &'a self,
+        change: &'a Move,
+        report: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// The log of `version` and its builds, oldest first.
+    fn log<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Vec<Move>>>;
 }

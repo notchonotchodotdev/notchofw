@@ -2,7 +2,7 @@
 //! pass it.
 
 use notcho_marketplace::listings::{
-    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, State,
+    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, State,
 };
 use notcho_marketplace::store::{Account, StoreError};
 
@@ -37,10 +37,12 @@ pub fn version(listing: &str, version: &str, state: State, at: i64) -> ListingVe
         manifest: "{}".to_owned(),
         account_id: "l1".to_owned(),
         created_at: at,
+        report: None,
+        reason: None,
     }
 }
 
-fn build(listing: &str, version: &str, os: &str) -> AppBuild {
+pub fn build(listing: &str, version: &str, os: &str) -> AppBuild {
     AppBuild {
         listing_id: listing.to_owned(),
         version: version.to_owned(),
@@ -51,6 +53,8 @@ fn build(listing: &str, version: &str, os: &str) -> AppBuild {
         size: 20,
         blob: "quarantine/b".to_owned(),
         created_at: 3,
+        report: None,
+        reason: None,
     }
 }
 
@@ -105,6 +109,7 @@ pub async fn contract(store: &dyn ListingStore) {
     versions(store).await;
     builds(store).await;
     search(store).await;
+    review(store).await;
 }
 
 async fn listings(store: &dyn ListingStore) {
@@ -254,4 +259,167 @@ async fn search(store: &dyn ListingStore) {
     assert_eq!(ids(&page), ["com.example.focus", "com.example.aaa"]);
     let past = store.listings(&query(&all, None, 10, 2)).await.unwrap();
     assert!(past.is_empty());
+}
+
+/// A review move of `version` of `listing` (its build for `os`, if given).
+pub fn moved(
+    listing: &str,
+    version: &str,
+    os: Option<&str>,
+    (from, to): (State, State),
+    actor: &str,
+    reason: Option<&str>,
+) -> Move {
+    Move {
+        listing_id: listing.to_owned(),
+        version: version.to_owned(),
+        os: os.map(str::to_owned),
+        from,
+        to,
+        actor: actor.to_owned(),
+        reason: reason.map(str::to_owned),
+        at: 10,
+    }
+}
+
+async fn review(store: &dyn ListingStore) {
+    // A reviewer is an account flag an admin sets in the database.
+    let rex = Account {
+        id: "r1".to_owned(),
+        reviewer: true,
+        created_at: 1,
+        ..Account::default()
+    };
+    store.insert_account(&rex).await.unwrap();
+    assert!(store.account("r1").await.unwrap().unwrap().reviewer);
+    assert!(!store.account("l1").await.unwrap().unwrap().reviewer);
+
+    let id = "com.example.review";
+    store
+        .insert_listing(&listing(id, "l1", Kind::Both, "Review"))
+        .await
+        .unwrap();
+    for v in [
+        version(id, "2.0.0", State::Pending, 9),
+        version(id, "1.0.0", State::Pending, 8),
+        version(id, "0.9.0", State::Approved, 7),
+    ] {
+        store.insert_version(&v).await.unwrap();
+    }
+    let mut late = build(id, "1.0.0", "macos");
+    late.created_at = 8;
+    store.insert_build(&late).await.unwrap();
+
+    // Oldest first, then by listing, version (byte order) and OS; other states aren't listed.
+    let keys = |v: &[ListingVersion]| -> Vec<(i64, String, String)> {
+        v.iter()
+            .map(|v| (v.created_at, v.listing_id.clone(), v.version.clone()))
+            .collect()
+    };
+    let pending = store.versions_in(State::Pending).await.unwrap();
+    let key = |at: i64, l: &str, v: &str| (at, l.to_owned(), v.to_owned());
+    assert_eq!(
+        keys(&pending),
+        [
+            key(1, "com.example.draft", "1.0.0"),
+            key(5, "com.example.focus", "1.10.0"),
+            key(5, "com.example.focus", "1.9.0"),
+            key(8, id, "1.0.0"),
+            key(9, id, "2.0.0"),
+        ]
+    );
+    let approved = store.versions_in(State::Approved).await.unwrap();
+    assert_eq!(keys(&approved), [key(7, id, "0.9.0")]);
+    assert!(store.versions_in(State::Rejected).await.unwrap().is_empty());
+    let builds: Vec<(String, String)> = store
+        .builds_in(State::Pending)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.version, b.os))
+        .collect();
+    let pair = |v: &str, os: &str| (v.to_owned(), os.to_owned());
+    assert_eq!(
+        builds,
+        [
+            pair("1.2.0", "macos"),
+            pair("1.9.0", "linux"),
+            pair("1.0.0", "macos")
+        ]
+    );
+
+    // A move happens only from the state it names, and is logged with it.
+    let checked = moved(
+        id,
+        "1.0.0",
+        None,
+        (State::Pending, State::InReview),
+        "checks",
+        None,
+    );
+    assert!(
+        store
+            .transition(&checked, Some(r#"{"rules":1}"#))
+            .await
+            .unwrap()
+    );
+    assert!(!store.transition(&checked, Some("{}")).await.unwrap());
+    let found = store.version(id, "1.0.0").await.unwrap().unwrap();
+    assert_eq!(found.state, State::InReview);
+    assert_eq!(found.report.as_deref(), Some(r#"{"rules":1}"#));
+    assert_eq!(found.reason, None);
+    // Without a report the report stays; the reason is the move's.
+    let rejected = moved(
+        id,
+        "1.0.0",
+        None,
+        (State::InReview, State::Rejected),
+        "r1",
+        Some("Leaks data"),
+    );
+    assert!(store.transition(&rejected, None).await.unwrap());
+    let found = store.version(id, "1.0.0").await.unwrap().unwrap();
+    assert_eq!(found.state, State::Rejected);
+    assert_eq!(found.report.as_deref(), Some(r#"{"rules":1}"#));
+    assert_eq!(found.reason.as_deref(), Some("Leaks data"));
+    // A build moves on its own, by its OS.
+    let build_checked = moved(
+        id,
+        "1.0.0",
+        Some("macos"),
+        (State::Pending, State::InReview),
+        "checks",
+        None,
+    );
+    assert!(store.transition(&build_checked, Some("{}")).await.unwrap());
+    let other_os = moved(
+        id,
+        "1.0.0",
+        Some("linux"),
+        (State::Pending, State::InReview),
+        "checks",
+        None,
+    );
+    assert!(!store.transition(&other_os, None).await.unwrap());
+    let unknown = moved(
+        id,
+        "3.0.0",
+        None,
+        (State::Pending, State::InReview),
+        "checks",
+        None,
+    );
+    assert!(!store.transition(&unknown, None).await.unwrap());
+    let build = &store.builds(id).await.unwrap()[0];
+    assert_eq!(build.state, State::InReview);
+    assert_eq!(build.report.as_deref(), Some("{}"));
+    assert_eq!(
+        store.version(id, "1.0.0").await.unwrap().unwrap().state,
+        State::Rejected
+    );
+    assert_eq!(
+        store.log(id, "1.0.0").await.unwrap(),
+        [checked, rejected, build_checked]
+    );
+    assert!(store.log(id, "2.0.0").await.unwrap().is_empty());
 }

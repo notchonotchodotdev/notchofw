@@ -20,6 +20,8 @@ pub struct Account {
     pub totp_enabled: bool,
     /// The last TOTP time step used, so a code works once.
     pub totp_last_step: i64,
+    /// Reviews uploads (NOT-479). Only an admin grants it, in the database; no API sets it.
+    pub reviewer: bool,
     pub created_at: i64,
 }
 
