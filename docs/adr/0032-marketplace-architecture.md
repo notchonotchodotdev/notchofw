@@ -158,7 +158,8 @@ POST /v1/listings/{id}/versions/{v}/pull           developer or staff: pull a ve
 
 - Ratings and reviews are one record: stars with an optional text of up to 2000 characters. A verified email is any account's email (only verified ones are stored). Burst detection isn't built; reviews can be reported and hidden.
 - Reports take a signed-in account, not an email alone, and are limited to ten an hour per account. The reporter's contact is their account's email.
-- Moderators are the reviewers of §4. Delisting (level 1), hiding a review and recording a version block (level 3) are one endpoint, each with a reason in an append-only moderation log, beside the report decisions. A block is only recorded: the signed revocation list reads it (NOT-480), and the second-person confirmation isn't built. Appeals, lifting a takedown and pulling a version (level 2) aren't built.
+- Moderators are the reviewers of §4. Delisting (level 1) and hiding a review are one endpoint (`POST /v1/moderation/takedowns`), each with a reason in an append-only moderation log, beside the report decisions. A delisted listing also leaves the catalog.
+- Blocking a version (level 3) has one way and one record: NOT-480's `POST /v1/listings/{id}/blocks`, whose signed `notcho-block-v1` entry in the append-only `version_blocks` (with the reviewer, the reason and the time) is what the revocation list and the catalog read. The takedown endpoint has no `block` action, so a block can't be logged without being signed, or signed twice. The second-person confirmation isn't built. Appeals, lifting a takedown and pulling a version (level 2) aren't built.
 
 ### 10. Data retention and privacy
 

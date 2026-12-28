@@ -111,13 +111,11 @@ impl Town {
         &self,
         action: Action,
         listing: &str,
-        version: Option<&str>,
         review: Option<&str>,
     ) -> Result<notcho_marketplace::community::Moderation, Error> {
         let input = TakedownInput {
             action,
             listing: listing.to_owned(),
-            version: version.map(str::to_owned),
             review: review.map(str::to_owned),
             reason: "  breaks the rules ".to_owned(),
         };
@@ -214,7 +212,7 @@ async fn nobody_rates_their_own_listing_or_one_that_is_missing_or_delisted() {
     let t = town().await;
     assert_eq!(code(t.rate(&t.ada, ID, stars(5, "")).await), "forbidden");
     assert_eq!(code(t.rate(&t.bob, "x.y", stars(5, "")).await), "not_found");
-    t.take_down(Action::Delist, ID, None, None).await.unwrap();
+    t.take_down(Action::Delist, ID, None).await.unwrap();
     assert_eq!(code(t.rate(&t.bob, ID, stars(5, "")).await), "not_found");
 }
 
@@ -284,9 +282,7 @@ async fn the_developer_replies_once_to_a_review() {
 async fn a_hidden_review_takes_no_reply() {
     let t = town().await;
     let review = t.rate(&t.bob, ID, stars(1, "Bad")).await.unwrap();
-    t.take_down(Action::Hide, ID, None, Some(&review))
-        .await
-        .unwrap();
+    t.take_down(Action::Hide, ID, Some(&review)).await.unwrap();
     assert_eq!(
         code(t.world.community.reply(&t.ada, ID, &review, "Hi").await),
         "not_found"
@@ -497,10 +493,7 @@ async fn a_delisted_listing_leaves_search_and_the_public_reads_and_stays_on_reco
     let t = town().await;
     t.rate(&t.bob, ID, stars(5, "")).await.unwrap();
     let community = &t.world.community;
-    let done = t
-        .take_down(Action::Delist, ID, Some("1.0.0"), None)
-        .await
-        .unwrap();
+    let done = t.take_down(Action::Delist, ID, None).await.unwrap();
     assert_eq!(
         (
             done.action,
@@ -531,7 +524,7 @@ async fn a_delisted_listing_leaves_search_and_the_public_reads_and_stays_on_reco
     assert_eq!(code(community.takedowns(&t.bob, ID).await), "forbidden");
     assert_eq!(code(community.takedowns(&t.ada, "x.y").await), "not_found");
     assert_eq!(
-        t.take_down(Action::Delist, ID, None, None).await,
+        t.take_down(Action::Delist, ID, None).await,
         Err(Error::AlreadyDecided)
     );
     // Other listings read as before.
@@ -548,27 +541,24 @@ async fn a_hidden_review_leaves_the_page_and_the_rating() {
     t.rate(&t.cy, ID, stars(5, "")).await.unwrap();
     let other = t.rate(&t.cy, OTHER, stars(5, "")).await.unwrap();
     assert_eq!(
-        code(t.take_down(Action::Hide, ID, None, None).await),
+        code(t.take_down(Action::Hide, ID, None).await),
         "invalid_input"
     );
     assert_eq!(
-        code(t.take_down(Action::Hide, ID, None, Some("nope")).await),
+        code(t.take_down(Action::Hide, ID, Some("nope")).await),
         "not_found"
     );
     assert_eq!(
-        code(t.take_down(Action::Hide, ID, None, Some(&other)).await),
+        code(t.take_down(Action::Hide, ID, Some(&other)).await),
         "not_found"
     );
-    let done = t
-        .take_down(Action::Hide, ID, Some("1.0.0"), Some(&hidden))
-        .await
-        .unwrap();
+    let done = t.take_down(Action::Hide, ID, Some(&hidden)).await.unwrap();
     assert_eq!(
         (done.version, done.review_id.as_deref()),
         (None, Some(hidden.as_str()))
     );
     assert_eq!(
-        t.take_down(Action::Hide, ID, None, Some(&hidden)).await,
+        t.take_down(Action::Hide, ID, Some(&hidden)).await,
         Err(Error::AlreadyDecided)
     );
     let community = &t.world.community;
@@ -578,58 +568,23 @@ async fn a_hidden_review_leaves_the_page_and_the_rating() {
 }
 
 #[tokio::test]
-async fn a_blocked_version_is_recorded_for_the_revocation_list() {
-    let t = town().await;
-    assert_eq!(
-        code(t.take_down(Action::Block, ID, None, None).await),
-        "invalid_input"
-    );
-    assert_eq!(
-        code(t.take_down(Action::Block, ID, Some("9.9.9"), None).await),
-        "not_found"
-    );
-    let done = t
-        .take_down(Action::Block, ID, Some("1.0.0"), Some("r"))
-        .await
-        .unwrap();
-    assert_eq!(
-        (done.version.as_deref(), done.review_id.clone()),
-        (Some("1.0.0"), None)
-    );
-    // The seam the signed revocation list reads.
-    let blocks: Vec<_> = t
-        .world
-        .store
-        .takedowns(None)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|m| m.action == Action::Block)
-        .collect();
-    assert_eq!(blocks, [done]);
-    // A blocked version's listing stays listed.
-    assert!(t.world.community.listing(ID).await.is_ok());
-}
-
-#[tokio::test]
 async fn only_reviewers_take_down_and_not_their_own_listings() {
     let t = town().await;
     assert_eq!(
-        code(t.take_down(Action::Resolve, ID, None, None).await),
+        code(t.take_down(Action::Resolve, ID, None).await),
         "invalid_input"
     );
     assert_eq!(
-        code(t.take_down(Action::Dismiss, ID, None, None).await),
+        code(t.take_down(Action::Dismiss, ID, None).await),
         "invalid_input"
     );
     assert_eq!(
-        code(t.take_down(Action::Delist, "x.y", None, None).await),
+        code(t.take_down(Action::Delist, "x.y", None).await),
         "not_found"
     );
     let input = TakedownInput {
         action: Action::Delist,
         listing: ID.to_owned(),
-        version: None,
         review: None,
         reason: " ".to_owned(),
     };
@@ -655,9 +610,7 @@ async fn decided_reports_and_hidden_reviews_go_a_year_after() {
     let community = &t.world.community;
     let hidden = t.rate(&t.bob, ID, stars(1, "")).await.unwrap();
     let kept = t.rate(&t.cy, ID, stars(5, "")).await.unwrap();
-    t.take_down(Action::Hide, ID, None, Some(&hidden))
-        .await
-        .unwrap();
+    t.take_down(Action::Hide, ID, Some(&hidden)).await.unwrap();
     let decided = t.report(&report_of(ID)).await.unwrap();
     let open = t.report(&report_of(ID)).await.unwrap();
     let decision = ReportDecision {
@@ -773,7 +726,6 @@ fn categories_states_and_actions_read_back_from_their_names() {
     for (action, name, takedown) in [
         (Action::Delist, "delist", true),
         (Action::Hide, "hide", true),
-        (Action::Block, "block", true),
         (Action::Resolve, "resolve", false),
         (Action::Dismiss, "dismiss", false),
     ] {

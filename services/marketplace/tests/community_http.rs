@@ -198,6 +198,16 @@ async fn a_delisted_listing_reads_as_missing_and_its_developer_sees_why() {
         .json(Method::POST, "/v1/moderation/takedowns", &bob, &takedown)
         .await;
     assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "forbidden"));
+    // Versions are blocked with `POST listings/{id}/blocks`, not here.
+    let block =
+        json!({ "action": "block", "listing": ID, "version": "1.0.0", "reason": "Malware" });
+    let (status, body) = api
+        .json(Method::POST, "/v1/moderation/takedowns", &rex, &block)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
     let (status, done) = api
         .json(Method::POST, "/v1/moderation/takedowns", &rex, &takedown)
         .await;

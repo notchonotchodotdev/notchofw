@@ -206,7 +206,7 @@ impl CommunityStore for PgStore {
 
     fn moderate<'a>(&'a self, m: &'a Moderation) -> BoxFuture<'a, StoreResult<bool>> {
         let sql = match m.action {
-            Action::Delist | Action::Block => LOG_ONCE,
+            Action::Delist => LOG_ONCE,
             Action::Hide => LOG_HIDE,
             Action::Resolve | Action::Dismiss => LOG_DECIDE,
         };
@@ -232,7 +232,7 @@ impl CommunityStore for PgStore {
         Box::pin(
             self.rows(
                 sqlx::query(
-                    "SELECT * FROM moderation_log WHERE action IN ('delist', 'hide', 'block') \
+                    "SELECT * FROM moderation_log WHERE action IN ('delist', 'hide') \
                  AND ($1::TEXT IS NULL OR listing_id = $1) ORDER BY id",
                 )
                 .bind(listing),

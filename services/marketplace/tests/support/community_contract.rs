@@ -199,14 +199,6 @@ async fn moderation(store: &dyn CommunityStore) {
         .collect();
     assert_eq!(found, ["x.one"]);
 
-    // A version is blocked once; another version on its own.
-    let mut block = action(Action::Block, "x.one", 102);
-    block.version = Some("1.0.0".to_owned());
-    assert!(store.moderate(&block).await.unwrap());
-    assert!(!store.moderate(&block).await.unwrap());
-    block.version = Some("2.0.0".to_owned());
-    assert!(store.moderate(&block).await.unwrap());
-
     // A review is hidden once, and only by its own listing; it leaves the page and the rating.
     let mut hide = action(Action::Hide, "x.two", 103);
     hide.review_id = Some("r3".to_owned());
@@ -269,8 +261,6 @@ async fn moderation(store: &dyn CommunityStore) {
         seen,
         [
             (Action::Delist, "x.two", None, None),
-            (Action::Block, "x.one", Some("1.0.0"), None),
-            (Action::Block, "x.one", Some("2.0.0"), None),
             (Action::Hide, "x.one", None, Some("r3")),
         ]
     );
@@ -291,5 +281,5 @@ async fn retention(store: &dyn CommunityStore) {
     assert!(store.report("p1").await.unwrap().is_some());
     assert!(store.rating("r1").await.unwrap().is_some());
     // The log keeps every decision.
-    assert_eq!(store.takedowns(None).await.unwrap().len(), 4);
+    assert_eq!(store.takedowns(None).await.unwrap().len(), 2);
 }

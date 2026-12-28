@@ -114,7 +114,7 @@ pub struct Report {
     pub decided_at: Option<i64>,
 }
 
-/// A moderator's action: a takedown (`delist`, `hide`, `block`) or a report's decision
+/// A moderator's action: a takedown (`delist`, `hide`) or a report's decision
 /// (`resolve`, `dismiss`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -123,8 +123,6 @@ pub enum Action {
     Delist,
     /// A review leaves the listing's page and its rating.
     Hide,
-    /// A version is blocked: the signed revocation list (NOT-480's lane) reads these.
-    Block,
     Resolve,
     Dismiss,
 }
@@ -135,7 +133,6 @@ impl Action {
         match self {
             Self::Delist => "delist",
             Self::Hide => "hide",
-            Self::Block => "block",
             Self::Resolve => "resolve",
             Self::Dismiss => "dismiss",
         }
@@ -143,27 +140,20 @@ impl Action {
 
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        [
-            Self::Delist,
-            Self::Hide,
-            Self::Block,
-            Self::Resolve,
-            Self::Dismiss,
-        ]
-        .into_iter()
-        .find(|a| a.as_str() == text)
+        [Self::Delist, Self::Hide, Self::Resolve, Self::Dismiss]
+            .into_iter()
+            .find(|a| a.as_str() == text)
     }
 
     /// Whether it takes something down, rather than deciding a report.
     #[must_use]
     pub fn is_takedown(self) -> bool {
-        matches!(self, Self::Delist | Self::Hide | Self::Block)
+        matches!(self, Self::Delist | Self::Hide)
     }
 }
 
 /// A row of the append-only moderation log: who did what to which listing, version, review or
-/// report, and why. The takedowns among them are the record a developer and the revocation list
-/// read.
+/// report, and why. The takedowns among them are the record a developer reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Moderation {
     pub action: Action,
@@ -214,7 +204,7 @@ pub trait CommunityStore: ListingStore {
     /// yet (`hide`, which sets its `hidden_at`), the report is still open (`resolve`, `dismiss`,
     /// which set its state and `decided_at`). Whether it did, so of two moderators, one wins.
     fn moderate<'a>(&'a self, action: &'a Moderation) -> BoxFuture<'a, StoreResult<bool>>;
-    /// The takedowns (`delist`, `hide`, `block`) of `listing`, or of every listing, oldest first.
+    /// The takedowns (`delist`, `hide`) of `listing`, or of every listing, oldest first.
     fn takedowns<'a>(
         &'a self,
         listing: Option<&'a str>,

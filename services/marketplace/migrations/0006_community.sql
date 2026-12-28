@@ -34,9 +34,9 @@ CREATE TABLE reports (
 );
 CREATE INDEX reports_open ON reports (created_at, id) WHERE state = 'open';
 
--- Each moderator action, append-only: takedowns (`delist`, `hide`, `block`) and report decisions
--- (`resolve`, `dismiss`), with the reason the developer sees. A listing is delisted, and a
--- version blocked, once.
+-- Each moderator action, append-only: takedowns (`delist`, `hide`) and report decisions
+-- (`resolve`, `dismiss`), with the reason the developer sees. A listing is delisted once. Version
+-- blocks are `version_blocks` (0005), signed for the revocation list.
 CREATE TABLE moderation_log (
     id         BIGSERIAL PRIMARY KEY,
     action     TEXT NOT NULL,
@@ -49,8 +49,7 @@ CREATE TABLE moderation_log (
     at         BIGINT NOT NULL
 );
 CREATE INDEX moderation_log_listing ON moderation_log (listing_id, id);
-CREATE UNIQUE INDEX moderation_log_once ON moderation_log (action, listing_id, COALESCE(version, ''))
-    WHERE action IN ('delist', 'block');
+CREATE UNIQUE INDEX moderation_log_once ON moderation_log (listing_id) WHERE action = 'delist';
 
 CREATE FUNCTION moderation_log_append_only() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN

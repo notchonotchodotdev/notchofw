@@ -15,6 +15,7 @@ use notcho_core::feed::{Release, sign_feed};
 use notcho_core::package::read_package_file_and_signature;
 use notcho_core::signature::{self, SignatureFile, hash, rotate};
 use notcho_marketplace::accounts::{self, Principal};
+use notcho_marketplace::community::{Action, TakedownInput};
 use notcho_marketplace::listings::{
     BlockInput, CATALOG_DAYS, Decision, Error, Kind, ListingInput, SIGNER_ACTOR, State, VersionView,
 };
@@ -505,6 +506,22 @@ async fn the_catalog_lists_each_plugins_newest_published_version_signed() {
     // It stops being trusted a week on.
     world.clock.advance((CATALOG_DAYS * 86_400) as i64);
     assert!(parsed.verify(&marketplaces(&world), now(&world)).is_err());
+}
+
+#[tokio::test]
+async fn a_delisted_listing_leaves_the_catalog() {
+    let (world, ada, rex) = listed().await;
+    published(&world, &ada, &rex, ID, &["1.0.0"]).await;
+    let delist = TakedownInput {
+        action: Action::Delist,
+        listing: ID.to_owned(),
+        review: None,
+        reason: "malware".to_owned(),
+    };
+    world.community.take_down(&rex, &delist).await.unwrap();
+    let file = world.listings.catalog().await.unwrap();
+    let catalog = file.verify(&marketplaces(&world), now(&world)).unwrap();
+    assert!(catalog.listings.is_empty());
 }
 
 #[tokio::test]

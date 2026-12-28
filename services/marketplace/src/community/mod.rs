@@ -2,8 +2,9 @@
 //! least 7 days old with a verified email rates a listing it doesn't own, 1 to 5 stars with an
 //! optional review, once per listing (rating again replaces it; it can delete it), and the
 //! listing's developer replies once to each review. Anyone signed in reports a listing, a version
-//! or a review; reviewers work the reports' queue and take listings down (delist), hide reviews
-//! and block versions, each with a reason the developer sees, in an append-only log. The public
+//! or a review; reviewers work the reports' queue, take listings down (delist) and hide reviews,
+//! each with a reason the developer sees, in an append-only log (a version is blocked through
+//! `Listings::block`, whose signed record the revocation list reads). The public
 //! reads add the rating to a listing's page, page its reviews and hide what was delisted.
 
 use std::sync::Arc;
@@ -141,12 +142,11 @@ pub struct ReportDecision {
     pub reason: String,
 }
 
-/// A takedown: `delist` a listing, `hide` one of its reviews or `block` one of its versions.
+/// A takedown: `delist` a listing or `hide` one of its reviews.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TakedownInput {
     pub action: Action,
     pub listing: String,
-    pub version: Option<String>,
     pub review: Option<String>,
     pub reason: String,
 }
@@ -533,7 +533,7 @@ impl Community {
         Ok(())
     }
 
-    /// Delists a listing, hides one of its reviews or blocks one of its versions, with a reason
+    /// Delists a listing or hides one of its reviews, with a reason
     /// the developer sees, in the moderation log.
     pub async fn take_down(
         &self,
@@ -545,33 +545,24 @@ impl Community {
         let id = &input.listing;
         self.find(id).await?;
         let reason = reason(&input.reason)?;
-        let (version, review) = match input.action {
-            Action::Delist => (None, None),
+        let review = match input.action {
+            Action::Delist => None,
             Action::Hide => {
                 let review = input
                     .review
                     .as_deref()
                     .ok_or_else(|| invalid("review", "name the review to hide"))?;
                 self.find_review(id, review).await?;
-                (None, Some(review.to_owned()))
-            }
-            Action::Block => {
-                let version = input
-                    .version
-                    .as_deref()
-                    .ok_or_else(|| invalid("version", "name the version to block"))?;
-                let found = self.ports.store.version(id, version).await?;
-                found.ok_or(accounts::Error::NotFound)?;
-                (Some(version.to_owned()), None)
+                Some(review.to_owned())
             }
             Action::Resolve | Action::Dismiss => {
-                return Err(invalid("action", "take down with delist, hide or block"));
+                return Err(invalid("action", "take down with delist or hide"));
             }
         };
         let entry = Moderation {
             action: input.action,
             listing_id: id.clone(),
-            version,
+            version: None,
             review_id: review,
             report_id: None,
             actor: principal.account.id.clone(),

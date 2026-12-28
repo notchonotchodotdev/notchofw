@@ -1027,9 +1027,10 @@ impl CommunityStore for MemoryStore {
     fn moderate<'a>(&'a self, m: &'a Moderation) -> BoxFuture<'a, StoreResult<bool>> {
         let mut data = self.data.lock().unwrap();
         let done = match m.action {
-            Action::Delist | Action::Block => !data.moderation.iter().any(|o| {
-                o.action == m.action && o.listing_id == m.listing_id && o.version == m.version
-            }),
+            Action::Delist => !data
+                .moderation
+                .iter()
+                .any(|o| o.action == m.action && o.listing_id == m.listing_id),
             Action::Hide => data
                 .ratings
                 .iter_mut()

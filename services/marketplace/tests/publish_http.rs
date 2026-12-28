@@ -205,6 +205,10 @@ async fn published_files_download_as_immutable() {
     // The public version page carries the URL too.
     let (_, page) = api.get(&format!("/v1/listings/{ID}/versions/1.0.0")).await;
     assert_eq!(page["url"], url.as_str());
+    // And the listing's page, beside its rating.
+    let (_, listing) = api.get(&format!("/v1/listings/{ID}")).await;
+    assert_eq!(listing["versions"][0]["url"], url.as_str());
+    assert_eq!(listing["rating"], json!({ "count": 0, "average": null }));
 
     for missing in ["/a/none", "/p/..%2Fquarantine", "/p/none.notchoplugin"] {
         let (status, _, _) = raw(&api, missing).await;
