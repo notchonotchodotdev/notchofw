@@ -52,7 +52,7 @@ fn state_at(token: Option<&str>, version: &str, now: u64, revoked: &[String]) ->
         &Check {
             plugin: FOCUS,
             version,
-            device: &device,
+            device: Some(&device),
             now,
             keys: &keys,
             revoked,
@@ -188,6 +188,41 @@ fn a_token_for_another_device_does_not_count() {
     assert_eq!(state(&copied, ISSUED), LicenseState::WrongDevice);
     copied.device = "ed25519:nope".to_owned();
     assert_eq!(state(&copied, ISSUED), LicenseState::WrongDevice);
+}
+
+#[test]
+fn a_guest_app_s_token_is_checked_without_its_device() {
+    // The host checks a guest's token (ADR 0033 §4): bound to the guest's key, not the host's.
+    let mut guest = license(Kind::Purchase, None);
+    guest.device = public(4).to_string();
+    let keys = [public(7)];
+    let check = |token: &str, revoked: &[String]| {
+        LicenseState::of(
+            Some(token),
+            &Check {
+                plugin: FOCUS,
+                version: "1.0.0",
+                device: None,
+                now: ISSUED,
+                keys: &keys,
+                revoked,
+            },
+        )
+    };
+    assert_eq!(
+        check(&token(&guest), &[]),
+        LicenseState::Licensed { until: None }
+    );
+    // Its signature, plugin and revocation still count.
+    assert_eq!(
+        check(&token(&guest), &["lic_1".to_owned()]),
+        LicenseState::Revoked
+    );
+    guest.plugin = "com.example.other".to_owned();
+    assert!(matches!(
+        check(&token(&guest), &[]),
+        LicenseState::Invalid(LicenseError::OtherPlugin(_))
+    ));
 }
 
 #[test]
@@ -361,14 +396,17 @@ fn a_refresh_request_is_signed_by_the_device_key() {
     let device: &dyn DeviceKey = &key(5);
     assert_eq!(device.public(), public(5));
     let licenses = vec!["lic_1".to_owned(), "lic_2".to_owned()];
-    let request = refresh_request(device, &licenses, "n0nce", ISSUED);
+    let plugins = vec![FOCUS.to_owned()];
+    let request = refresh_request(device, &licenses, &plugins, "n0nce", ISSUED);
     let json: Value = serde_json::to_value(&request).unwrap();
     assert_eq!(json["v"], 1);
     assert_eq!(json["request"]["device"], public(5).to_string());
     assert_eq!(json["request"]["licenses"], json!(licenses));
+    assert_eq!(json["request"]["plugins"], json!(plugins));
     let refresh = request.verify().unwrap();
     assert_eq!(refresh.device, public(5));
     assert_eq!(refresh.licenses, licenses);
+    assert_eq!(refresh.plugins, plugins);
     assert_eq!(refresh.nonce, "n0nce");
     assert_eq!(refresh.time, ISSUED);
 
@@ -378,6 +416,15 @@ fn a_refresh_request_is_signed_by_the_device_key() {
     let mut other = request.clone();
     other.request["device"] = json!(public(4).to_string());
     assert_eq!(other.verify(), Err(LicenseError::BadSignature));
+    let mut asked = request.clone();
+    asked.request["plugins"] = json!(["com.example.other"]);
+    assert_eq!(asked.verify(), Err(LicenseError::BadSignature));
+    // A request from before `plugins` (NOT-537) asks about none.
+    let mut older = request.clone();
+    older.request.as_object_mut().unwrap().remove("plugins");
+    older.signature =
+        key(5).sign_raw(format!("notcho-device-v1\n{}", canonical(&older.request)).as_bytes());
+    assert!(older.verify().unwrap().plugins.is_empty());
     let mut unreadable = request;
     unreadable.request["device"] = json!("nope");
     assert!(matches!(

@@ -141,7 +141,7 @@ async fn a_purchase_from_price_to_refreshed_token() {
 
     let key = DeveloperKey::from_seed([1; 32]);
     let now = notcho_marketplace::ports::Clock::now(shop.world.clock.as_ref()) as u64;
-    let request = refresh_request(&key, std::slice::from_ref(&id), "n1", now);
+    let request = refresh_request(&key, std::slice::from_ref(&id), &[], "n1", now);
     let refresh = |request: &notcho_core::license::RefreshRequest| {
         Request::builder()
             .method(Method::POST)

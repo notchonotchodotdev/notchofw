@@ -5,7 +5,8 @@
 //! against never goes back ([`latest`]). A license revocation is signed by a license key over
 //! `notcho-license-revoke-v1\n`; a refresh request by the app's [`DeviceKey`] over
 //! `notcho-device-v1\n`. [`issue`] and [`revoke_license`] are the marketplace's side. Hosts
-//! refresh due tokens ([`due`], [`RefreshAnswer`]) with a [`device_key`] kept in their data.
+//! refresh due tokens ([`due`], [`RefreshAnswer`]) with a [`device_key`] kept in their data, and
+//! claim the tokens of paid plugins activated on that key since (`Refresh::plugins`).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -213,8 +214,8 @@ pub struct Check<'a> {
     pub plugin: &'a str,
     /// The plugin's version.
     pub version: &'a str,
-    /// This app's device key.
-    pub device: &'a PublicKey,
+    /// This app's device key; `None` for a guest app's token, bound to the guest's key.
+    pub device: Option<&'a PublicKey>,
     /// Seconds since 1970 (UTC): the later of the clock and the latest time seen ([`latest`]).
     pub now: u64,
     /// The license keys of the marketplace the plugin's manifest names.
@@ -269,7 +270,7 @@ impl LicenseState {
         if check.revoked.contains(&license.id) {
             return Self::Revoked;
         }
-        if license.device != check.device.to_string() {
+        if (check.device).is_some_and(|device| license.device != device.to_string()) {
             return Self::WrongDevice;
         }
         if (license.versions.as_deref()).is_some_and(|range| !engines_include(range, check.version))
@@ -382,7 +383,7 @@ pub fn revoke_license(key: &DeveloperKey, license: &str, reason: &str) -> Licens
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RefreshRequest {
     pub v: u64,
-    /// `{ device, licenses, nonce, time }`.
+    /// `{ device, licenses, plugins, nonce, time }`.
     pub request: Value,
     pub signature: String,
 }
@@ -394,6 +395,10 @@ pub struct Refresh {
     pub device: PublicKey,
     /// The tokens' ids.
     pub licenses: Vec<String>,
+    /// Paid plugins without a token that runs: the server sends a token for a live license of
+    /// each that the device was activated on since (restoring and buying, NOT-537).
+    #[serde(default)]
+    pub plugins: Vec<String>,
     pub nonce: String,
     /// Seconds since 1970 (UTC).
     pub time: u64,
@@ -416,18 +421,20 @@ impl RefreshRequest {
     }
 }
 
-/// Asks for fresh `licenses` (their ids) at `time` (seconds since 1970, UTC) with a random
-/// `nonce`, signed by `device`.
+/// Asks for fresh `licenses` (their ids), and tokens for `plugins` activated on this device, at
+/// `time` (seconds since 1970, UTC) with a random `nonce`, signed by `device`.
 #[must_use]
 pub fn refresh_request(
     device: &dyn DeviceKey,
     licenses: &[String],
+    plugins: &[String],
     nonce: &str,
     time: u64,
 ) -> RefreshRequest {
     let request = json!({
         "device": device.public().to_string(),
         "licenses": licenses,
+        "plugins": plugins,
         "nonce": nonce,
         "time": time,
     });

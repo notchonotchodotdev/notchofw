@@ -2671,6 +2671,7 @@ fn guest(id: &str) -> notcho_core::manager::Guest {
         granted: vec![Permission::NotchAlert],
         store: Arc::new(MemoryKvStore::default()),
         app: "Pomodoro".to_owned(),
+        license: None,
     }
 }
 

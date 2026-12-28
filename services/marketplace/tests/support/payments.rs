@@ -258,6 +258,16 @@ impl PaymentStore for MemoryStore {
         ready(Ok(devices))
     }
 
+    fn activated<'a>(&'a self, device: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        let data = self.pay();
+        let on = |l: &&Entitlement| {
+            (data.activations.iter()).any(|(id, d)| *id == l.id && d.key == device)
+        };
+        let mut held: Vec<Entitlement> = data.licenses.iter().filter(on).cloned().collect();
+        held.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        ready(Ok(held))
+    }
+
     fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
         ready(Ok(self.pay().events.iter().any(|e| e == id)))
     }
@@ -391,6 +401,9 @@ impl PaymentStore for BrokenStore {
         down()
     }
     fn deactivate<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        down()
+    }
+    fn activated<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
         down()
     }
     fn refreshed<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<()>> {

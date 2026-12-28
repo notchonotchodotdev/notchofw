@@ -274,6 +274,8 @@ pub trait PaymentStore: CommunityStore {
     ) -> BoxFuture<'a, StoreResult<()>>;
     /// The devices activated on `license`, by key.
     fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<Device>>>;
+    /// The licenses `device` is activated on, revoked too, oldest first (then by id).
+    fn activated<'a>(&'a self, device: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>>;
 
     /// Whether the vendor's event `id` was handled.
     fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>>;

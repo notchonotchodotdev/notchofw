@@ -290,6 +290,17 @@ async fn activations(store: &dyn PaymentStore) {
     assert_eq!(keys(store.devices("l1").await.unwrap()), ["d1"]);
     assert!(store.activate("l1", "d3", 8, 2).await.unwrap());
     assert_eq!(keys(store.devices("l0").await.unwrap()), ["d3"]);
+
+    // A device's licenses, oldest first, revoked ones too (NOT-537).
+    let ids = |held: Vec<Entitlement>| held.into_iter().map(|l| l.id).collect::<Vec<_>>();
+    assert_eq!(ids(store.activated("d3").await.unwrap()), ["l1", "l0"]);
+    assert_eq!(ids(store.activated("d1").await.unwrap()), ["l1"]);
+    assert!(
+        store.activated("d2").await.unwrap().is_empty(),
+        "deactivated"
+    );
+    let held = store.activated("d1").await.unwrap();
+    assert_eq!(held[0], store.license("l1").await.unwrap().unwrap());
 }
 
 /// Polls every future together on this task, so their store calls overlap; their outputs in order.

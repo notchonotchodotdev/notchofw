@@ -24,6 +24,11 @@ use crate::scheduler::{Scheduler, TimerId};
 pub const FIRST_CHECK: Duration = Duration::from_secs(60);
 /// How often the checks run after that.
 pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often the host asks for the token of a paid plugin it lacks one for, after opening its
+/// Buy… or Restore Purchase… page (NOT-537).
+pub const CLAIM_EVERY: Duration = Duration::from_secs(30);
+/// How many times it asks then: ten minutes' worth.
+pub const CLAIM_TRIES: u32 = 20;
 /// How long a feed's exchange may take.
 pub const FEED_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a package's download may take.

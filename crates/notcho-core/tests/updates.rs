@@ -1336,7 +1336,7 @@ fn a_marketplace_url_that_isn_t_https_with_a_host_name_is_logged_and_not_fetched
 fn buy_and_restore_open_a_paid_plugin_s_pages() {
     let mut paid = manifest(A, "1.0.0", None);
     paid["license"] = json!({ "marketplace": MARKET });
-    let rig = rig_full(
+    let mut rig = rig_full(
         &[(paid, Some(2)), (manifest(B, "1.0.0", None), Some(2))],
         false,
         true,
@@ -1344,16 +1344,22 @@ fn buy_and_restore_open_a_paid_plugin_s_pages() {
         Some("https://market.example.com"),
     );
     let buy = Url::parse("https://market.example.com/listings/com.example.a").unwrap();
-    assert_eq!(rig.driver.open_license(A, false), [HostCall::Open(buy)]);
+    assert_eq!(
+        rig.driver.open_license(A, false, &*rig.timers),
+        [HostCall::Open(buy)]
+    );
     let restore = format!(
         "https://market.example.com/restore/com.example.a?device={}",
         key(5).public()
     );
     assert_eq!(
-        rig.driver.open_license(A, true),
+        rig.driver.open_license(A, true, &*rig.timers),
         [HostCall::Open(Url::parse(&restore).unwrap())]
     );
-    assert!(rig.driver.open_license(B, false).is_empty(), "free");
+    assert!(
+        rig.driver.open_license(B, false, &*rig.timers).is_empty(),
+        "free"
+    );
 }
 
 #[test]

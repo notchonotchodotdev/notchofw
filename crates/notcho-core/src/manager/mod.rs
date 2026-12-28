@@ -49,7 +49,8 @@ use crate::scheduler::{Scheduler, TimerId};
 use crate::signature::{PublicKey, Revocation};
 use crate::store::{Shelf, Store, StoreError, StoreView};
 use crate::updates::{
-    Answer, Arrived, CATALOG, CHECK_EVERY, FIRST_CHECK, LICENSES, REVOCATIONS, UpdateError, Updates,
+    Answer, Arrived, CATALOG, CHECK_EVERY, CLAIM_EVERY, CLAIM_TRIES, FIRST_CHECK, LICENSES,
+    REVOCATIONS, UpdateError, Updates,
 };
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -179,6 +180,9 @@ pub struct InstalledPlugin {
     /// The days a paid plugin's trial has left ([`LicenseState::days_left`]); `None` otherwise.
     #[serde(rename = "trialDays", skip_serializing_if = "Option::is_none")]
     pub trial_days: Option<u64>,
+    /// Its license token, which a guest app hands to the app that hosts (NOT-537); not shown.
+    #[serde(skip)]
+    pub token: Option<String>,
 }
 
 /// A guest app's plugin, as the host runs it (spec §15.8, ADR 0030): the package the app sent,
@@ -189,6 +193,8 @@ pub struct Guest {
     pub granted: Vec<Permission>,
     pub store: Arc<dyn KvStore>,
     pub app: String,
+    /// A paid plugin's license token, which its app holds (ADR 0033 §4, NOT-537).
+    pub license: Option<String>,
 }
 
 /// A guest plugin the manager runs: how it starts, its manifest, its app's name, and whether the
@@ -200,6 +206,8 @@ struct Hosted {
     app: String,
     granted: Vec<Permission>,
     enabled: bool,
+    /// The license token its app sent.
+    license: Option<String>,
 }
 
 pub struct Manager {
@@ -236,6 +244,8 @@ pub struct Manager {
     with_app: Option<String>,
     /// How paid plugins' licenses are checked; `None` runs no paid plugin.
     licenses: Option<Licenses>,
+    /// The timer of the next claim after Buy… or Restore Purchase…, and the claims left.
+    claim: Option<(TimerId, u32)>,
     /// The in-app store (ADR 0032 §8).
     store: Store,
 }
@@ -288,6 +298,7 @@ impl Manager {
             round: None,
             with_app: None,
             licenses: None,
+            claim: None,
             store: Store::default(),
         }
     }
@@ -318,9 +329,20 @@ impl Manager {
         self.license(plugin)?.days_left(self.license_time())
     }
 
-    /// `plugin`'s stored license token.
+    /// `plugin`'s stored license token, or the one its guest app sent.
     fn token(&self, plugin: &str) -> Option<&str> {
-        self.registry.get(plugin).and_then(|e| e.license.as_deref())
+        match self.guests.get(plugin) {
+            Some(guest) => guest.license.as_deref(),
+            None => self.registry.get(plugin).and_then(|e| e.license.as_deref()),
+        }
+    }
+
+    /// The installed paid plugins whose license doesn't let them run: their tokens are claimed.
+    fn unclaimed(&self) -> Vec<String> {
+        (self.registry.entries().keys())
+            .filter(|plugin| self.license(plugin).is_some_and(|state| !state.runs()))
+            .cloned()
+            .collect()
     }
 
     /// The installed plugin whose stored token is license `id`'s.
@@ -335,7 +357,8 @@ impl Manager {
     }
 
     /// Asks the marketplace for fresh tokens for each stored one whose `refresh` time has come
-    /// (ADR 0033 §4), signed by the device key; the answer goes to [`Self::refreshed`].
+    /// (ADR 0033 §4), and for a token for each paid plugin whose license doesn't run, signed by
+    /// the device key; the answer goes to [`Self::refreshed`].
     fn refresh_licenses(&mut self) {
         let Some(licenses) = &self.licenses else {
             return;
@@ -344,12 +367,13 @@ impl Manager {
         let ids: Vec<String> = (self.registry.entries().values())
             .filter_map(|entry| due(entry.license.as_deref()?, now))
             .collect();
-        if ids.is_empty() {
+        let plugins = self.unclaimed();
+        if ids.is_empty() && plugins.is_empty() {
             return;
         }
         // Used once per device, which a per-process random hash of the time is.
         let nonce = format!("{:016x}", RandomState::new().hash_one(now));
-        let request = refresh_request(&*licenses.device, &ids, &nonce, now);
+        let request = refresh_request(&*licenses.device, &ids, &plugins, &nonce, now);
         let body = serde_json::to_vec(&request).expect("a refresh request serialises");
         let updates = self
             .updates
@@ -386,7 +410,11 @@ impl Manager {
         let mut effects = Vec::new();
         for token in answer.tokens {
             let id = token.license.get("id").and_then(Json::as_str);
-            let Some(plugin) = id.and_then(|id| self.licensed(id)) else {
+            // A token for a license not stored is claimed by its plugin, while it lacks one.
+            let claimed = (token.license.get("plugin").and_then(Json::as_str))
+                .filter(|plugin| self.unclaimed().iter().any(|p| p == plugin))
+                .map(str::to_owned);
+            let Some(plugin) = id.and_then(|id| self.licensed(id)).or(claimed) else {
                 continue;
             };
             let token = token.to_json();
@@ -436,10 +464,17 @@ impl Manager {
     }
 
     /// The page of `plugin`'s listing on the marketplace, to buy it, or (`restore`) the page that
-    /// activates this device for a license bought before (ADR 0033 §4); `None` for a plugin that
-    /// isn't paid, or without an `https:` marketplace or licenses.
-    #[must_use]
-    pub fn license_page(&self, plugin: &str, restore: bool) -> Option<crate::host::Url> {
+    /// activates this device for a license bought before (ADR 0033 §4), for the host to open;
+    /// `None` for a plugin that isn't paid, or without an `https:` marketplace or licenses. Once
+    /// opened, the tokens of paid plugins that lack one are asked for every [`CLAIM_EVERY`],
+    /// [`CLAIM_TRIES`] times or until none lacks one, so the token arrives once the page
+    /// activated this device (NOT-537).
+    pub fn open_license(
+        &mut self,
+        plugin: &str,
+        restore: bool,
+        timers: &dyn Scheduler,
+    ) -> Option<crate::host::Url> {
         self.license(plugin)?;
         let device = self.licenses.as_ref()?.device.public();
         let path = if restore {
@@ -448,7 +483,12 @@ impl Manager {
             format!("listings/{plugin}")
         };
         let page = self.updates.as_ref()?.market_page(&path)?;
-        crate::host::Url::parse(&page).ok()
+        let page = crate::host::Url::parse(&page).ok()?;
+        if let Some((armed, _)) = self.claim.take() {
+            timers.cancel(armed);
+        }
+        self.claim = Some((timers.set_timeout(CLAIM_EVERY), CLAIM_TRIES));
+        Some(page)
     }
 
     /// The time licenses are checked at: the later of the wall clock and the latest time seen.
@@ -467,7 +507,10 @@ impl Manager {
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, ManagerError> {
-        self.registry.set_license(plugin, token)?;
+        match self.guests.get_mut(plugin) {
+            Some(guest) => guest.license = token,
+            None => self.registry.set_license(plugin, token)?,
+        }
         let effects = self.relicense(plugin, None, timers);
         Ok(self.settle(effects, permissions, timers))
     }
@@ -494,6 +537,7 @@ impl Manager {
     /// a notice.
     fn relicense_running(&mut self, timers: &dyn Scheduler) -> Vec<Effect> {
         let running: Vec<String> = (self.registry.enabled())
+            .chain(self.guests.keys().map(String::as_str))
             .filter(|plugin| self.lifecycle.is_running(plugin))
             .map(str::to_owned)
             .collect();
@@ -511,8 +555,14 @@ impl Manager {
         why: Option<Message>,
         timers: &dyn Scheduler,
     ) -> Vec<Effect> {
-        let enabled = self.registry.get(plugin).is_some_and(|entry| entry.enabled);
-        let manifest = match self.installed.get(plugin) {
+        let (enabled, manifest) = match self.guests.get(plugin) {
+            Some(guest) => (guest.enabled, Some(&guest.manifest)),
+            None => (
+                self.registry.get(plugin).is_some_and(|entry| entry.enabled),
+                self.installed.get(plugin),
+            ),
+        };
+        let manifest = match manifest {
             Some(manifest) if enabled && manifest.license().is_some() => manifest.clone(),
             _ => return Vec::new(),
         };
@@ -550,7 +600,7 @@ impl Manager {
     }
 
     /// What `token`, the license of `plugin` whose code has `manifest`, allows at `now`; `None`
-    /// for a free plugin. A guest's has no token here yet, so it is missing.
+    /// for a free plugin. A guest's token is bound to its app's device key, which isn't checked.
     fn license_state(
         &self,
         plugin: &str,
@@ -563,12 +613,13 @@ impl Manager {
             return Some(LicenseState::Missing);
         };
         let version = manifest.version().to_string();
+        let device = licenses.device.public();
         Some(LicenseState::of(
             token,
             &Check {
                 plugin,
                 version: &version,
-                device: &licenses.device.public(),
+                device: (!self.guests.contains_key(plugin)).then_some(&device),
                 now,
                 keys: licenses.keys.get(marketplace).map_or(&[], Vec::as_slice),
                 revoked: &self.registry.revoked_licenses(),
@@ -805,6 +856,7 @@ impl Manager {
                     blocked: manifest.is_some_and(|m| self.is_blocked(id, m)),
                     license: self.license(id).map(|state| state.name()),
                     trial_days: self.trial_days(id),
+                    token: entry.license.clone(),
                 };
                 // The entries come by id, and the sort is stable.
                 ((ordered.unwrap_or(usize::MAX), Reverse(category)), plugin)
@@ -829,6 +881,7 @@ impl Manager {
                 blocked: self.is_blocked(id, manifest),
                 license: self.license(id).map(|state| state.name()),
                 trial_days: self.trial_days(id),
+                token: guest.license.clone(),
             };
             (
                 (ordered.unwrap_or(usize::MAX), Reverse(Some(category))),
@@ -1548,6 +1601,7 @@ impl Manager {
             app: guest.app,
             granted,
             enabled,
+            license: guest.license,
         };
         self.guests.insert(id.clone(), hosted);
         let effects = self.restart(&id, timers);
@@ -1658,6 +1712,16 @@ impl Manager {
         now: Duration,
         timers: &dyn Scheduler,
     ) -> Option<Vec<Effect>> {
+        if let Some((at, left)) = self.claim
+            && at == timer
+        {
+            self.claim = None;
+            self.refresh_licenses();
+            if left > 1 && !self.unclaimed().is_empty() {
+                self.claim = Some((timers.set_timeout(CLAIM_EVERY), left - 1));
+            }
+            return Some(Vec::new());
+        }
         if self.prompt_timer == Some(timer) {
             self.prompt_timer = None;
             self.installer.expire(now);
@@ -1666,13 +1730,14 @@ impl Manager {
         }
         if let Some(updates) = self.updates.as_mut().filter(|u| u.owns(timer)) {
             updates.arm(CHECK_EVERY, timers);
-            // A guest app's core leaves the list and the licenses to the app that hosts.
-            if !self.held {
-                if let Err(e) = updates.fetch_revocations() {
-                    self.revocations_failed(e.message());
-                }
-                self.refresh_licenses();
+            // A guest app's core leaves the list to the app that hosts, but refreshes its own
+            // tokens: they are bound to its device key.
+            if !self.held
+                && let Err(e) = updates.fetch_revocations()
+            {
+                self.revocations_failed(e.message());
             }
+            self.refresh_licenses();
             // A trial or a subscription that expired while running stops within a day.
             let effects = self.relicense_running(timers);
             let mut effects = self.settle(effects, permissions, timers);

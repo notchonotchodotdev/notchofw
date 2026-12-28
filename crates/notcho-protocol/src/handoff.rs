@@ -103,7 +103,8 @@ pub struct GuestApp {
 }
 
 /// `handoff.register` (guest → host): the guest's `.notchoplugin` in base64, what the user granted
-/// it in the guest, its stored values (§11.5), its app, and the guest's runtime.
+/// it in the guest, its stored values (§11.5), its app, the guest's runtime, and a paid plugin's
+/// license token (ADR 0033 §4), bound to the guest's device key.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Register {
@@ -114,6 +115,8 @@ pub struct Register {
     pub app: GuestApp,
     pub runtime: String,
     pub abi: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
 }
 
 impl Register {
@@ -165,11 +168,14 @@ pub struct StorageWrite {
     pub entries: Map<String, Value>,
 }
 
-/// `handoff.grants` (guest → host): the user changed the plugin's grants in the guest's Settings.
+/// `handoff.grants` (guest → host): the user changed the plugin's grants in the guest's Settings,
+/// or the guest's license token for it changed (NOT-537).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grants {
     pub plugin: String,
     pub granted: Vec<Permission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
 }
 
 /// `handoff.yield` (host → guest): the guest outranks the host (ADR 0030, "Who hosts"), so the

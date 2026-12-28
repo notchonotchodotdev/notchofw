@@ -2138,6 +2138,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 blocked: false,
                 license: None,
                 trial_days: None,
+                token: None,
             },
             InstalledPlugin {
                 id: OTHER.to_owned(),
@@ -2152,6 +2153,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 blocked: false,
                 license: None,
                 trial_days: None,
+                token: None,
             },
         ]
     );
@@ -2823,7 +2825,9 @@ mod licensed {
     };
     use notcho_core::network::{HttpError, HttpResponse};
     use notcho_core::signature::DeveloperKey;
-    use notcho_core::updates::{Answer, CHECK_EVERY, FIRST_CHECK, Post, Updates};
+    use notcho_core::updates::{
+        Answer, CHECK_EVERY, CLAIM_EVERY, CLAIM_TRIES, FIRST_CHECK, Post, Updates,
+    };
     use std::sync::atomic::AtomicU64;
 
     const MARKET: &str = "market.example.com";
@@ -3181,6 +3185,77 @@ mod licensed {
         assert_eq!(listed[0].license, Some("missing"), "{listed:?}");
     }
 
+    #[test]
+    fn a_guest_s_paid_plugin_runs_with_the_token_its_app_sent_bound_to_its_app() {
+        let mut rig = paid(true);
+        rig.launch();
+        let license = License {
+            id: "lic_g".to_owned(),
+            plugin: GUEST.to_owned(),
+            kind: Kind::Purchase,
+            versions: None,
+            device: key(4).public().to_string(),
+            issued: NOW,
+            expires: None,
+            refresh: None,
+        };
+        let sent = issue(&license, &key(7)).to_json();
+        let store = Arc::new(MemoryKvStore::default());
+        let mut guest = guest("1.0.0", &store);
+        let mut manifest = manifest(GUEST, "1.0.0", &["storage", "notch.alert"]);
+        manifest["license"] = json!({ "marketplace": MARKET });
+        guest.package = zip(&manifest);
+        guest.license = Some(sent.clone());
+        let effects = rig.host_guest(guest).unwrap();
+        assert!(rig.running(GUEST), "{effects:?}");
+        assert_eq!(
+            rig.manager.license(GUEST),
+            Some(LicenseState::Licensed { until: None })
+        );
+        let listed = rig.manager.plugins(&[]);
+        let hosted = listed.iter().find(|p| p.id == GUEST).unwrap();
+        assert_eq!(hosted.token.as_deref(), Some(sent.as_str()));
+        assert!(serde_json::to_value(hosted).unwrap().get("token").is_none());
+
+        // Its app's token went: it stops; another starts it again.
+        let mut effects = (rig.manager)
+            .set_license(GUEST, None, &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        effects.extend(rig.pump());
+        assert!(!rig.running(GUEST));
+        assert_eq!(
+            notices(&effects),
+            [format!(
+                "{GUEST} needs a license to run: there is no license for it on this device"
+            )]
+        );
+        (rig.manager)
+            .set_license(GUEST, Some(sent), &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        rig.pump();
+        assert!(rig.running(GUEST));
+
+        // A revocation stops it too.
+        let effects = rig
+            .revoke_license(revoke_license(&key(7), "lic_g", "refunded"))
+            .unwrap();
+        assert!(!rig.running(GUEST));
+        assert_eq!(
+            notices(&effects),
+            [format!(
+                "{GUEST} needs a license to run: its license was revoked"
+            )]
+        );
+    }
+
+    #[test]
+    fn an_installed_plugin_is_listed_with_its_token_for_its_app_to_hand_over() {
+        let mut rig = paid(true);
+        rig.set_license(Some(purchase())).unwrap();
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert_eq!(plugin.token, Some(purchase()));
+    }
+
     // ---- Refreshing tokens (ADR 0033 §4, NOT-488 and NOT-490's host side) ----
 
     const MARKET_URL: &str = "https://market.example.com";
@@ -3317,7 +3392,7 @@ mod licensed {
 
     #[test]
     fn a_token_not_due_or_none_asks_nothing() {
-        for token in [Some(purchase_due(NOW + DAY, 7)), Some(purchase()), None] {
+        for token in [Some(purchase_due(NOW + DAY, 7)), Some(purchase())] {
             let (mut rig, market) = marketed(token, MARKET_URL);
             rig.advance(FIRST_CHECK);
             assert!(refreshes(&market).is_empty());
@@ -3442,11 +3517,22 @@ mod licensed {
     }
 
     #[test]
-    fn a_guest_app_s_core_refreshes_nothing_and_an_unreachable_marketplace_is_logged() {
+    fn a_guest_app_s_core_refreshes_its_own_tokens_and_an_unreachable_marketplace_is_logged() {
+        // The host can't: the tokens are bound to this app's device key (NOT-537).
         let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), MARKET_URL);
         rig.manager.hold(true, &mut rig.permissions, &*rig.timers);
         rig.advance(FIRST_CHECK);
-        assert!(market.client.requests().is_empty());
+        let [at] = refreshes(&market).try_into().unwrap();
+        assert_eq!(market.client.requests().len(), 1, "nor the list");
+        let fresh = purchase_due(NOW + 31 * DAY, 7);
+        let file: Json = serde_json::from_str(&fresh).unwrap();
+        rig.answer(
+            &market,
+            at,
+            json_answer(&json!({ "tokens": [file], "ended": [] })),
+        );
+        assert_eq!(rig.token(), Some(fresh));
+        assert!(!rig.running(ID), "held");
 
         let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), "http://market.example.com");
         rig.advance(FIRST_CHECK);
@@ -3485,31 +3571,191 @@ mod licensed {
         );
     }
 
+    // ---- Claiming tokens after buying or restoring (NOT-537) ----
+
+    /// `ID`'s purchase `id` on this device, as the marketplace sends it once activated.
+    fn claimed(id: &str, signer: u8) -> String {
+        let license = License {
+            id: id.to_owned(),
+            plugin: ID.to_owned(),
+            kind: Kind::Purchase,
+            versions: None,
+            device: key(5).public().to_string(),
+            issued: NOW,
+            expires: None,
+            refresh: Some(NOW + 30 * DAY),
+        };
+        issue(&license, &key(signer)).to_json()
+    }
+
+    fn tokens(tokens: &[&str]) -> Result<HttpResponse, HttpError> {
+        let files: Vec<Json> = (tokens.iter())
+            .map(|token| serde_json::from_str(token).unwrap())
+            .collect();
+        json_answer(&json!({ "tokens": files, "ended": [] }))
+    }
+
+    fn sent(market: &Market, at: usize) -> notcho_core::license::Refresh {
+        let request = &market.client.requests()[at];
+        let sent: RefreshRequest = serde_json::from_slice(&request.body).unwrap();
+        sent.verify().unwrap()
+    }
+
+    #[test]
+    fn a_paid_plugin_whose_license_doesn_t_run_claims_a_token_with_the_daily_check() {
+        for token in [None, Some(token(Kind::Trial, Some(NOW)))] {
+            let (mut rig, market) = marketed(token, MARKET_URL);
+            assert!(!rig.running(ID));
+            rig.advance(FIRST_CHECK);
+            let [at] = refreshes(&market).try_into().unwrap();
+            let refresh = sent(&market, at);
+            assert!(refresh.licenses.is_empty(), "a trial never refreshes");
+            assert_eq!(refresh.plugins, [ID]);
+
+            let effects = rig.answer(&market, at, tokens(&[&claimed("lic_2", 7)]));
+            assert!(notices(&effects).is_empty(), "{effects:?}");
+            assert!(rig.running(ID));
+            assert_eq!(rig.token(), Some(claimed("lic_2", 7)));
+        }
+    }
+
+    #[test]
+    fn a_plugin_that_runs_claims_nothing_and_a_claimed_token_it_doesn_t_need_is_ignored() {
+        let (mut rig, market) = marketed(Some(purchase_due(NOW, 7)), MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let at = refreshes(&market)[0];
+        assert!(sent(&market, at).plugins.is_empty(), "it runs");
+        let mut other: Json = serde_json::from_str(&claimed("lic_3", 7)).unwrap();
+        other["license"]["plugin"] = json!(OTHER);
+        let effects = rig.answer(
+            &market,
+            at,
+            tokens(&[&claimed("lic_2", 7), &other.to_string()]),
+        );
+        assert!(effects.is_empty(), "{effects:?}");
+        assert_eq!(rig.token(), Some(purchase_due(NOW, 7)), "kept");
+
+        // Of two claimed for one plugin, the first that runs is kept; a forged one is refused.
+        let (mut rig, market) = marketed(None, MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let at = refreshes(&market)[0];
+        let answer = tokens(&[
+            &claimed("lic_4", 4),
+            &claimed("lic_2", 7),
+            &claimed("lic_3", 7),
+        ]);
+        rig.answer(&market, at, answer);
+        assert_eq!(rig.token(), Some(claimed("lic_2", 7)));
+        assert!(
+            (rig.warned().iter()).any(|w| w.starts_with("a refreshed license was refused: ")),
+            "{:?}",
+            rig.warned()
+        );
+    }
+
+    #[test]
+    fn opening_buy_or_restore_polls_for_the_token_until_the_plugin_runs() {
+        let (mut rig, market) = marketed(None, MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let first = refreshes(&market)[0];
+        rig.answer(&market, first, tokens(&[]));
+        rig.manager.open_license(ID, true, &*rig.timers).unwrap();
+        rig.advance(CLAIM_EVERY - Duration::from_millis(1));
+        assert_eq!(refreshes(&market).len(), 1);
+        rig.advance(Duration::from_millis(1));
+        let [_, at] = refreshes(&market).try_into().unwrap();
+        assert_eq!(sent(&market, at).plugins, [ID]);
+        // Not answered yet: the next poll waits for it.
+        rig.advance(CLAIM_EVERY);
+        assert_eq!(refreshes(&market).len(), 2);
+        rig.answer(&market, at, tokens(&[&claimed("lic_2", 7)]));
+        assert!(rig.running(ID));
+        rig.advance(CLAIM_EVERY * 4);
+        assert_eq!(refreshes(&market).len(), 2, "it runs: the poll stopped");
+    }
+
+    #[test]
+    fn the_poll_gives_up_after_its_tries_and_asks_nothing_when_nothing_is_missing() {
+        let (mut rig, market) = marketed(None, MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let first = refreshes(&market)[0];
+        rig.answer(&market, first, tokens(&[]));
+        rig.manager.open_license(ID, true, &*rig.timers).unwrap();
+        for _ in 0..CLAIM_TRIES {
+            rig.advance(CLAIM_EVERY);
+            let at = *refreshes(&market).last().unwrap();
+            rig.answer(&market, at, tokens(&[]));
+        }
+        let asked = refreshes(&market).len();
+        assert_eq!(asked, 1 + CLAIM_TRIES as usize);
+        rig.advance(CLAIM_EVERY * 4);
+        assert_eq!(refreshes(&market).len(), asked, "gave up");
+
+        let (mut rig, market) = marketed(Some(purchase()), MARKET_URL);
+        rig.manager.open_license(ID, true, &*rig.timers).unwrap();
+        rig.advance(CLAIM_EVERY);
+        assert!(refreshes(&market).is_empty());
+    }
+
     #[test]
     fn buy_and_restore_open_the_plugin_s_pages_on_the_marketplace() {
-        let (rig, _market) = marketed(None, "https://market.example.com/");
-        let page = |restore| (rig.manager.license_page(ID, restore)).map(|u| u.as_str().to_owned());
+        let (mut rig, _market) = marketed(None, "https://market.example.com/");
+        let timers = rig.timers.clone();
+        let mut page = |plugin, restore| {
+            (rig.manager.open_license(plugin, restore, &*timers)).map(|u| u.as_str().to_owned())
+        };
         assert_eq!(
-            page(false).as_deref(),
+            page(ID, false).as_deref(),
             Some("https://market.example.com/listings/com.example.focus")
         );
         assert_eq!(
-            page(true),
+            page(ID, true),
             Some(format!(
                 "https://market.example.com/restore/com.example.focus?device={}",
                 key(5).public()
             ))
         );
-        assert_eq!(
-            rig.manager.license_page(OTHER, false),
-            None,
-            "not installed"
-        );
+        assert_eq!(page(OTHER, false), None, "not installed");
         // Without the marketplace, or without licenses, there is none.
-        assert_eq!(paid(true).manager.license_page(ID, false), None);
-        assert_eq!(paid(false).manager.license_page(ID, false), None);
-        let (rig, _market) = marketed(None, "http://market.example.com");
-        assert_eq!(rig.manager.license_page(ID, false), None, "https: only");
+        let timers = rig.timers.clone();
+        assert_eq!(paid(true).manager.open_license(ID, false, &*timers), None);
+        assert_eq!(paid(false).manager.open_license(ID, false, &*timers), None);
+        let (mut rig, _market) = marketed(None, "http://market.example.com");
+        let timers = rig.timers.clone();
+        let opened = rig.manager.open_license(ID, false, &*timers);
+        assert_eq!(opened, None, "https: only");
+    }
+
+    #[test]
+    fn the_poll_and_the_daily_check_share_the_request_in_flight() {
+        let (mut rig, market) = marketed(None, MARKET_URL);
+        rig.manager.open_license(ID, true, &*rig.timers).unwrap();
+        rig.advance(CLAIM_EVERY);
+        assert_eq!(refreshes(&market).len(), 1);
+        // The daily check fires while the poll waits: neither sends another.
+        rig.advance(FIRST_CHECK - CLAIM_EVERY);
+        assert_eq!(refreshes(&market).len(), 1);
+        rig.answer(
+            &market,
+            refreshes(&market)[0],
+            tokens(&[&claimed("lic_2", 7)]),
+        );
+        assert!(rig.running(ID));
+    }
+
+    #[test]
+    fn opening_the_page_again_restarts_the_poll() {
+        let (mut rig, market) = marketed(None, MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let first = refreshes(&market)[0];
+        rig.answer(&market, first, tokens(&[]));
+        rig.manager.open_license(ID, false, &*rig.timers).unwrap();
+        rig.advance(CLAIM_EVERY / 2);
+        rig.manager.open_license(ID, true, &*rig.timers).unwrap();
+        rig.advance(CLAIM_EVERY / 2);
+        assert_eq!(refreshes(&market).len(), 1, "the first poll was cancelled");
+        rig.advance(CLAIM_EVERY / 2);
+        assert_eq!(refreshes(&market).len(), 2);
     }
 }
 
@@ -3526,6 +3772,7 @@ fn guest(version: &str, store: &Arc<MemoryKvStore>) -> Guest {
         granted: vec![Storage],
         store: store.clone(),
         app: "Pomodoro".to_owned(),
+        license: None,
     }
 }
 
@@ -3598,6 +3845,7 @@ fn a_guest_plugin_is_listed_from_its_app_and_its_toggle_stops_and_starts_it() {
             blocked: false,
             license: None,
             trial_days: None,
+            token: None,
         },
         "first, as the user ordered it"
     );

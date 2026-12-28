@@ -461,8 +461,8 @@ impl Client {
         }
     }
 
-    /// The user changed the plugin's grants: told to the host now, and sent with every later
-    /// register.
+    /// The user changed the plugin's grants, or its license token changed: told to the host now,
+    /// and sent with every later register.
     pub fn grants(&self, grants: Grants) {
         let mut registered = self.0.registered();
         let Some((plugin, register)) = &mut registered.plugin else {
@@ -472,6 +472,7 @@ impl Client {
             return;
         }
         register.grants.clone_from(&grants.granted);
+        register.license.clone_from(&grants.license);
         if let Some(outbox) = &registered.outbox {
             _ = outbox.send(envelope("handoff.grants", None, &grants));
         }

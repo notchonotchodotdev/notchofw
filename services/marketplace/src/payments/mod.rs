@@ -576,6 +576,17 @@ impl Payments {
         Ok(views)
     }
 
+    /// The request's account's live licenses of listing `id`, to activate a device on (the
+    /// restore page, NOT-537).
+    pub async fn restorable(&self, principal: &Principal, id: &str) -> Result<Vec<LicenseView>> {
+        let now = self.now();
+        let mut views = self.licenses(principal).await?;
+        views.retain(|v| {
+            v.listing == id && v.revoked.is_none() && v.expires.is_none_or(|end| now < end)
+        });
+        Ok(views)
+    }
+
     /// `license`'s token for `device`, signed by the license key.
     async fn token(&self, license: &Entitlement, device: &str, now: i64) -> Result<LicenseFile> {
         let refresh = match (license.kind, license.period_end) {
@@ -637,13 +648,19 @@ impl Payments {
 
     /// Fresh tokens for a device's licenses, from a request its key signed: within
     /// [`REFRESH_WINDOW`] of the server's clock, each nonce once. A license gives a token only
-    /// when the device is activated on it and it is live.
+    /// when the device is activated on it and it is live. For each plugin it asks about, a live
+    /// license activated on the device that it didn't name gives a token too, a purchase or a
+    /// subscription before a trial (claiming, NOT-537): the restore page activated the device,
+    /// and only its key learns of it.
     pub async fn refresh(&self, request: &RefreshRequest) -> Result<Refreshed> {
         let refresh = request
             .verify()
             .map_err(|_| accounts::Error::BadSignature)?;
         if refresh.licenses.len() > MAX_REFRESH {
             return Err(invalid("licenses", "refresh at most 100 licenses at once"));
+        }
+        if refresh.plugins.len() > MAX_REFRESH {
+            return Err(invalid("plugins", "ask for at most 100 plugins at once"));
         }
         let now = self.now();
         let device = refresh.device.to_string();
@@ -657,8 +674,10 @@ impl Payments {
             tokens: vec![],
             ended: vec![],
         };
-        for id in refresh.licenses {
-            let license = store.license(&id).await?;
+        // The plugins a token is sent for: one each.
+        let mut claimed: Vec<String> = vec![];
+        for id in &refresh.licenses {
+            let license = store.license(id).await?;
             let activated = match &license {
                 Some(l) => store.devices(&l.id).await?.iter().any(|d| d.key == device),
                 None => false,
@@ -671,6 +690,7 @@ impl Payments {
                             .tokens
                             .push(self.token(&license, &device, now).await?);
                         store.refreshed(&license.id, &device, now).await?;
+                        claimed.push(license.listing_id);
                         None
                     }
                     reason => reason,
@@ -678,10 +698,25 @@ impl Payments {
             };
             if let Some(reason) = reason {
                 answer.ended.push(Ended {
-                    license: id,
+                    license: id.clone(),
                     reason,
                 });
             }
+        }
+        let mut held = store.activated(&device).await?;
+        held.sort_by_key(|l| l.kind == Kind::Trial);
+        for license in held {
+            if !refresh.plugins.contains(&license.listing_id)
+                || claimed.contains(&license.listing_id)
+                || ended(&license, now).is_some()
+            {
+                continue;
+            }
+            answer
+                .tokens
+                .push(self.token(&license, &device, now).await?);
+            store.refreshed(&license.id, &device, now).await?;
+            claimed.push(license.listing_id);
         }
         Ok(answer)
     }

@@ -764,7 +764,7 @@ async fn a_device_refreshes_its_tokens_without_an_account() {
     shop.world.clock.advance(8 * DAY);
     let now = shop.world.clock.now() as u64;
     let ids = [&bought, &trial, &revoked, &other, "lic_none"].map(|s| s.to_string());
-    let request = refresh_request(&key, &ids, "n1", now);
+    let request = refresh_request(&key, &ids, &[], "n1", now);
     let answer = shop.payments.refresh(&request).await.unwrap();
     assert_eq!(answer.tokens.len(), 1);
     let fresh = read(&shop, &answer.tokens[0]);
@@ -786,6 +786,113 @@ async fn a_device_refreshes_its_tokens_without_an_account() {
 }
 
 #[tokio::test]
+async fn a_device_claims_the_tokens_activated_on_it_for_the_plugins_it_asks_about() {
+    // NOT-537: Buy… and Restore Purchase… complete without a deep link.
+    let shop = Shop::new();
+    shop.priced(&Price {
+        trial_days: Some(7),
+        ..one_time(199)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let key = DeveloperKey::from_seed([1; 32]);
+    let plugins = [ID.to_owned()];
+    let claim = async |nonce: &str, licenses: &[String], plugins: &[String]| {
+        let now = shop.world.clock.now() as u64;
+        let request = refresh_request(&key, licenses, plugins, nonce, now);
+        shop.payments.refresh(&request).await.unwrap()
+    };
+    let claimed = |answer: &notcho_marketplace::payments::Refreshed| {
+        (answer.tokens.iter())
+            .map(|t| read(&shop, t).id)
+            .collect::<Vec<_>>()
+    };
+    // Nothing activated on this device: nothing to claim, and nothing about anyone's licenses.
+    let trial = shop.payments.trial(&bob, ID).await.unwrap().id;
+    let answer = claim("n0", &[], &plugins).await;
+    assert!(answer.tokens.is_empty() && answer.ended.is_empty());
+
+    // The restore page activated the trial on it: claimed, and its refresh recorded.
+    (shop.payments.activate(&bob, &activation(&trial, 1)))
+        .await
+        .unwrap();
+    assert_eq!(claimed(&claim("n1", &[], &plugins).await), [trial.as_str()]);
+    let devices = shop.store.devices(&trial).await.unwrap();
+    assert_eq!(devices[0].refreshed_at, Some(shop.world.clock.now()));
+
+    // Bought too: the purchase is claimed rather than the trial, one token per plugin.
+    let bought = shop.bought(&bob, None).await;
+    (shop.payments.activate(&bob, &activation(&bought, 1)))
+        .await
+        .unwrap();
+    let answer = claim("n2", &[], &plugins).await;
+    assert_eq!(claimed(&answer), [bought.as_str()]);
+    let token = read(&shop, &answer.tokens[0]);
+    assert_eq!((token.plugin.as_str(), token.device), (ID, device(1)));
+    // One it asks about by id isn't sent twice; a plugin it doesn't ask about isn't sent.
+    let asked = claim("n3", std::slice::from_ref(&bought), &plugins).await;
+    assert_eq!(claimed(&asked), [bought.as_str()]);
+    assert!(claim("n4", &[], &[]).await.tokens.is_empty());
+    let other = ["com.example.other".to_owned()];
+    assert!(claim("n5", &[], &other).await.tokens.is_empty());
+    // Another device claims nothing of it.
+    let now = shop.world.clock.now() as u64;
+    let stranger = DeveloperKey::from_seed([2; 32]);
+    let request = refresh_request(&stranger, &[], &plugins, "n6", now);
+    let answer = shop.payments.refresh(&request).await.unwrap();
+    assert!(answer.tokens.is_empty() && answer.ended.is_empty());
+
+    // An ended license isn't claimed: revoked, then the trial expired.
+    shop.payments.revoke(&bought, "refund").await.unwrap();
+    assert_eq!(claimed(&claim("n7", &[], &plugins).await), [trial]);
+    shop.world.clock.advance(8 * DAY);
+    let answer = claim("n8", &[], &plugins).await;
+    assert!(answer.tokens.is_empty() && answer.ended.is_empty());
+
+    // At most 100 plugins at once.
+    let hundred: Vec<String> = (0..100).map(|n| format!("com.example.p{n}")).collect();
+    assert!(claim("n9", &[], &hundred).await.tokens.is_empty());
+    let many: Vec<String> = (0..101).map(|n| format!("com.example.p{n}")).collect();
+    let now = shop.world.clock.now() as u64;
+    let request = refresh_request(&key, &[], &many, "n10", now);
+    let Err(Error::Listing(listings::Error::Account(AccountError::InvalidInput(field, _)))) =
+        shop.payments.refresh(&request).await
+    else {
+        panic!("101 plugins claimed");
+    };
+    assert_eq!(field, "plugins");
+}
+
+#[tokio::test]
+async fn restoring_offers_the_accounts_live_licenses_of_the_listing() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        trial_days: Some(7),
+        ..one_time(199)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let trial = shop.payments.trial(&bob, ID).await.unwrap().id;
+    let bought = shop.bought(&bob, None).await;
+    let ids = async |id: &str| {
+        let views = shop.payments.restorable(&bob, id).await.unwrap();
+        views.into_iter().map(|v| v.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(ID).await, [trial.clone(), bought.clone()]);
+    assert!(ids("com.example.other").await.is_empty());
+    // A trial ends at its end; a revoked license isn't offered either.
+    shop.world.clock.advance(7 * DAY - 1);
+    assert_eq!(ids(ID).await, [trial, bought.clone()]);
+    shop.world.clock.advance(1);
+    assert_eq!(ids(ID).await, [bought.as_str()]);
+    shop.payments.revoke(&bought, "refund").await.unwrap();
+    assert!(ids(ID).await.is_empty());
+    // Another account's aren't offered.
+    let cy = shop.buyer("cy@example.com").await;
+    assert!(shop.payments.restorable(&cy, ID).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_refresh_is_signed_recent_and_used_once() {
     let shop = Shop::new();
     shop.listed().await;
@@ -793,26 +900,26 @@ async fn a_refresh_is_signed_recent_and_used_once() {
     let now = shop.world.clock.now() as u64;
     let window = 300;
     for time in [now - window - 1, now + window + 1] {
-        let request = refresh_request(&key, &[], &format!("t{time}"), time);
+        let request = refresh_request(&key, &[], &[], &format!("t{time}"), time);
         assert_eq!(shop.payments.refresh(&request).await, Err(Error::Replayed));
     }
     for (nonce, time) in [("a", now - window), ("b", now + window)] {
-        let request = refresh_request(&key, &[], nonce, time);
+        let request = refresh_request(&key, &[], &[], nonce, time);
         assert!(shop.payments.refresh(&request).await.is_ok());
     }
-    let request = refresh_request(&key, &[], "a", now);
+    let request = refresh_request(&key, &[], &[], "a", now);
     assert_eq!(shop.payments.refresh(&request).await, Err(Error::Replayed));
     // Another device may use the same nonce.
     let other = DeveloperKey::from_seed([2; 32]);
     assert!(
         shop.payments
-            .refresh(&refresh_request(&other, &[], "a", now))
+            .refresh(&refresh_request(&other, &[], &[], "a", now))
             .await
             .is_ok()
     );
     // Signed by another key.
-    let mut forged = refresh_request(&key, &[], "c", now);
-    forged.signature = refresh_request(&other, &[], "c", now).signature;
+    let mut forged = refresh_request(&key, &[], &[], "c", now);
+    forged.signature = refresh_request(&other, &[], &[], "c", now).signature;
     assert_eq!(
         shop.payments.refresh(&forged).await,
         Err(account(AccountError::BadSignature))
@@ -820,13 +927,13 @@ async fn a_refresh_is_signed_recent_and_used_once() {
     let hundred: Vec<String> = (0..100).map(|n| format!("lic_{n}")).collect();
     let answer = shop
         .payments
-        .refresh(&refresh_request(&key, &hundred, "e", now))
+        .refresh(&refresh_request(&key, &hundred, &[], "e", now))
         .await;
     assert_eq!(answer.unwrap().ended.len(), 100);
     let many: Vec<String> = (0..101).map(|n| format!("lic_{n}")).collect();
     let Err(Error::Listing(listings::Error::Account(AccountError::InvalidInput(field, _)))) = shop
         .payments
-        .refresh(&refresh_request(&key, &many, "d", now))
+        .refresh(&refresh_request(&key, &many, &[], "d", now))
         .await
     else {
         panic!("101 licenses refreshed");
@@ -1037,7 +1144,7 @@ async fn the_owner_deactivates_a_device_to_free_its_slot() {
     // The device deactivated refreshes no more.
     let now = shop.world.clock.now() as u64;
     let key = DeveloperKey::from_seed([1; 32]);
-    let request = refresh_request(&key, std::slice::from_ref(&id), "n1", now);
+    let request = refresh_request(&key, std::slice::from_ref(&id), &[], "n1", now);
     let answer = shop.payments.refresh(&request).await.unwrap();
     assert!(answer.tokens.is_empty());
     assert_eq!(answer.ended[0].reason, "not_activated");
@@ -1086,7 +1193,7 @@ async fn restoring_shows_each_devices_activation_and_last_refresh() {
     shop.world.clock.advance(DAY);
     let now = shop.world.clock.now();
     let key = DeveloperKey::from_seed([2; 32]);
-    let request = refresh_request(&key, std::slice::from_ref(&id), "n1", now as u64);
+    let request = refresh_request(&key, std::slice::from_ref(&id), &[], "n1", now as u64);
     assert_eq!(
         shop.payments.refresh(&request).await.unwrap().tokens.len(),
         1
@@ -1150,7 +1257,13 @@ async fn a_failing_database_is_an_internal_error() {
     let key = DeveloperKey::from_seed([1; 32]);
     let now = shop.world.clock.now() as u64;
     let refresh = p
-        .refresh(&refresh_request(&key, &["lic_a".to_owned()], "n1", now))
+        .refresh(&refresh_request(
+            &key,
+            &["lic_a".to_owned()],
+            &[],
+            "n1",
+            now,
+        ))
         .await;
     assert_eq!(refresh.map(|_| "").map_err(code), internal);
     assert_eq!(
@@ -1221,7 +1334,7 @@ async fn a_refund_revokes_the_license_at_once_and_signs_its_revocation() {
     );
     let key = DeveloperKey::from_seed([1; 32]);
     let now = shop.world.clock.now() as u64;
-    let request = refresh_request(&key, std::slice::from_ref(&license), "n1", now);
+    let request = refresh_request(&key, std::slice::from_ref(&license), &[], "n1", now);
     let answer = shop.payments.refresh(&request).await.unwrap();
     assert!(answer.tokens.is_empty());
     assert_eq!(answer.ended[0].reason, "revoked");

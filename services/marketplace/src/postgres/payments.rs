@@ -327,6 +327,19 @@ impl PaymentStore for PgStore {
         )
     }
 
+    fn activated<'a>(&'a self, device: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT l.* FROM licenses l JOIN activations a ON a.license_id = l.id \
+                 WHERE a.device = $1 ORDER BY l.created_at, l.id COLLATE \"C\"",
+                )
+                .bind(device),
+                license,
+            ),
+        )
+    }
+
     fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
         Box::pin(async move {
             let found = self

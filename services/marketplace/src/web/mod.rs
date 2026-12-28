@@ -4,7 +4,8 @@
 //! taken only from the site's own origin (CSRF). No JavaScript; one stylesheet, `web/style.css`,
 //! re-themed through its CSS variables. [`public`] has the catalog and listing pages, [`account`]
 //! sign-in, the device grant's page and the developer's dashboard, [`sales`] the developer's sales
-//! and payouts ([`payments_router`], merged beside the payment API).
+//! and payouts and [`restore`] the page that activates a device for a license
+//! ([`payments_router`], merged beside the payment API).
 
 use std::sync::Arc;
 
@@ -25,6 +26,7 @@ use crate::payments::{self, Payments};
 
 mod account;
 mod public;
+mod restore;
 mod sales;
 
 type Town = State<Arc<Community>>;
@@ -65,17 +67,22 @@ pub fn router(community: Arc<Community>) -> Router {
         .route("/account/tokens", post(account::create_token))
         .route("/account/tokens/{id}/revoke", post(account::revoke_token))
         .layer(middleware::from_fn_with_state(
-            community.clone(),
+            community.listings().market().site().to_owned(),
             same_origin,
         ))
         .with_state(community)
 }
 
-/// The pages that read payments: the developer's sales and payouts. Only safe methods, so the
-/// form origin check isn't needed.
+/// The pages of payments: the developer's sales and payouts, and restoring a purchase.
 pub fn payments_router(payments: Arc<Payments>) -> Router {
+    let site = payments.listings().market().site().to_owned();
     Router::new()
         .route("/account/sales", get(sales::sales))
+        .route(
+            "/restore/{id}",
+            get(restore::restore_page).post(restore::activate),
+        )
+        .layer(middleware::from_fn_with_state(site, same_origin))
         .with_state(payments)
 }
 
@@ -89,8 +96,7 @@ async fn stylesheet() -> Response {
 
 /// CSRF: a form (anything but a safe method) must come from the site's own pages. Browsers send
 /// `Origin` with every `POST`.
-async fn same_origin(State(town): Town, request: Request, next: Next) -> Response {
-    let site = town.listings().market().site();
+async fn same_origin(State(site): State<String>, request: Request, next: Next) -> Response {
     let origin = request.headers().get(header::ORIGIN);
     if request.method().is_safe() || origin.is_some_and(|o| o.as_bytes() == site.as_bytes()) {
         next.run(request).await

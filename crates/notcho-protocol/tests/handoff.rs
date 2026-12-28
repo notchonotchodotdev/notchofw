@@ -136,7 +136,8 @@ fn register() -> Value {
         "storage": { "count": 3 },
         "app": { "name": "Weather", "bundleId": "com.example.weather", "icon": "iVBORw==" },
         "runtime": "1.1.0",
-        "abi": 1
+        "abi": 1,
+        "license": "{\"v\":1}"
     })
 }
 
@@ -159,16 +160,25 @@ fn a_register_carries_the_package_grants_storage_app_and_runtime() {
         }
     );
     assert_eq!(read.runtime().unwrap(), Runtime::new("1.1.0", 1).unwrap());
+    assert_eq!(read.license.as_deref(), Some("{\"v\":1}"), "its token");
     assert_eq!(serde_json::to_value(&read).unwrap(), register());
 }
 
 #[test]
-fn a_register_without_storage_or_icon_has_none() {
+fn a_register_without_storage_icon_or_license_has_none() {
     let mut bare = register();
     bare.as_object_mut().unwrap().remove("storage");
+    bare.as_object_mut().unwrap().remove("license");
     bare["app"].as_object_mut().unwrap().remove("icon");
     let read: Register = serde_json::from_value(bare).unwrap();
     assert!(read.storage.is_empty());
+    assert_eq!(read.license, None);
+    assert!(
+        serde_json::to_value(&read)
+            .unwrap()
+            .get("license")
+            .is_none()
+    );
     assert_eq!(read.app.icon, None);
     assert!(
         !serde_json::to_value(&read.app)
@@ -207,7 +217,12 @@ fn the_other_handoff_payloads_round_trip() {
     let grants = json!({ "plugin": "com.example.weather", "granted": ["storage"] });
     let read: Grants = serde_json::from_value(grants.clone()).unwrap();
     assert_eq!(read.granted, vec![Permission::Storage]);
+    assert_eq!(read.license, None);
     assert_eq!(serde_json::to_value(read).unwrap(), grants);
+    let licensed = json!({ "plugin": "com.example.weather", "granted": [], "license": "{}" });
+    let read: Grants = serde_json::from_value(licensed.clone()).unwrap();
+    assert_eq!(read.license.as_deref(), Some("{}"));
+    assert_eq!(serde_json::to_value(read).unwrap(), licensed);
     let yielded: Yield = serde_json::from_value(json!({})).unwrap();
     assert_eq!(serde_json::to_value(yielded).unwrap(), json!({}));
 }

@@ -372,7 +372,7 @@ impl Core {
     /// Opens `plugin`'s listing on the marketplace in the browser to buy it, or (`restore`) the
     /// page that activates this device for a license bought before (ADR 0033 §4).
     pub fn open_license(&self, plugin: String, restore: bool) -> Result<(), CoreError> {
-        self.command(move |driver, _| driver.open_license(&plugin, restore))
+        self.command(move |driver, timers| driver.open_license(&plugin, restore, timers))
     }
 
     /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).

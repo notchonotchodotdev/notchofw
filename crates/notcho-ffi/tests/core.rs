@@ -2056,6 +2056,41 @@ fn a_guest_hands_its_plugin_over_gets_its_storage_back_and_takes_over_when_the_h
 }
 
 #[test]
+fn a_guest_hands_its_paid_plugin_over_with_its_license_token() {
+    // NOT-537: the host checks the token the guest holds (no license key ships yet, so it reads as
+    // invalid rather than missing).
+    let dir = TempDir::new().unwrap();
+    let (_host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
+    let data = dir.path().join("guest");
+    let mut manifest = guest_manifest("^1.0.0");
+    manifest["license"] = json!({ "marketplace": "market.notchonotcho.dev" });
+    let package = Package {
+        manifest: manifest.to_string(),
+        code: GUEST_BUNDLE.to_owned(),
+        source_map: None,
+        assets: BTreeMap::new(),
+    };
+    DirPluginFiles::new(data.join("plugins"))
+        .replace(GUEST, &package)
+        .unwrap();
+    let token = json!({ "v": 1, "license": {}, "key": "ed25519:x", "signature": "x" });
+    FileKvStore::new(data.join("registry.json"))
+        .flush(&BTreeMap::from([(
+            GUEST.to_owned(),
+            json!({ "enabled": true, "granted": ["storage"], "license": token.to_string() }),
+        )]))
+        .unwrap();
+    let path = data.join("Pomodoro.notchoplugin");
+    std::fs::write(&path, zipped(&manifest, GUEST_BUNDLE)).unwrap();
+    let (guest_core, guest) = app_core(&data, "1.0.0", true);
+    let path = Some(path.to_string_lossy().into_owned());
+    let _guest_handoff = handoff(&guest_core, dir.path(), "Pomodoro", path, &guest);
+    host.wait_for("its token reached the host", |_| {
+        guest_listed(&host).is_some_and(|p| p["license"] == "invalid")
+    });
+}
+
+#[test]
 fn a_guest_that_quits_takes_its_plugin_back() {
     let dir = TempDir::new().unwrap();
     let (_host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);

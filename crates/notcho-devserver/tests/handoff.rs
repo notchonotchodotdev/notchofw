@@ -43,8 +43,11 @@ impl Host for Calls {
             .filter(|s| s != &json!({}))
             .map(|s| format!(" {s}"))
             .unwrap_or_default();
+        let license = (register.license.as_deref())
+            .map(|l| format!(" license {l}"))
+            .unwrap_or_default();
         self.record(format!(
-            "register {connection} {} {grants}{storage}",
+            "register {connection} {} {grants}{storage}{license}",
             register.app.name
         ));
     }
@@ -53,7 +56,13 @@ impl Host for Calls {
     }
     fn grants(&self, connection: u64, grants: Grants) {
         let granted = serde_json::to_string(&grants.granted).unwrap();
-        self.record(format!("grants {connection} {} {granted}", grants.plugin));
+        let license = (grants.license.as_deref())
+            .map(|l| format!(" license {l}"))
+            .unwrap_or_default();
+        self.record(format!(
+            "grants {connection} {} {granted}{license}",
+            grants.plugin
+        ));
     }
     fn join(&self, connection: u64, join: Join) {
         self.record(format!(
@@ -203,6 +212,7 @@ fn register(name: &str) -> Register {
         },
         runtime: "1.0.0".into(),
         abi: 1,
+        license: None,
     }
 }
 
@@ -515,10 +525,12 @@ fn a_guest_registers_hears_storage_and_notices_changes_grants_and_unregisters_on
     client.grants(Grants {
         plugin: "dev.example.other".into(),
         granted: vec![],
+        license: None,
     });
     client.grants(Grants {
         plugin: "dev.example.p".into(),
         granted: vec![],
+        license: None,
     });
     assert_eq!(
         next(&host_calls),
@@ -546,6 +558,7 @@ fn a_dropped_connection_reconnects_and_registers_again_with_the_latest_grants() 
     client.grants(Grants {
         plugin: "dev.example.p".into(),
         granted: vec![],
+        license: None,
     });
     client.register("dev.example.p", register("Pomodoro"));
     let connection: u64 = next(&host_calls)
@@ -554,11 +567,13 @@ fn a_dropped_connection_reconnects_and_registers_again_with_the_latest_grants() 
         .unwrap()
         .parse()
         .unwrap();
+    // Its license token came (NOT-537): told with the grants, and kept for the next register.
     client.grants(Grants {
         plugin: "dev.example.p".into(),
         granted: vec![],
+        license: Some("{}".into()),
     });
-    assert!(next(&host_calls).starts_with("grants"));
+    assert!(next(&host_calls).ends_with("[] license {}"));
     // The host commits a write, which the guest keeps; another plugin's isn't the guest's.
     let write = |plugin: &str, count: i32| {
         let mut entries = Map::new();
@@ -578,7 +593,7 @@ fn a_dropped_connection_reconnects_and_registers_again_with_the_latest_grants() 
     let (server, host_calls) = self::server();
     write_record(&folder, &lock, server.port(), TOKEN);
     // The register again carries the storage the guest has now, not what it first sent.
-    assert!(next(&host_calls).ends_with(r#"Pomodoro [] {"count":2}"#));
+    assert!(next(&host_calls).ends_with(r#"Pomodoro [] {"count":2} license {}"#));
     // Dropping the client takes the plugin back too.
     drop(client);
     assert!(next(&host_calls).starts_with("unregister"));
@@ -626,6 +641,7 @@ fn a_guest_waits_for_a_record_and_keeps_trying_a_stale_token_until_it_is_right()
     client.grants(Grants {
         plugin: "dev.example.p".into(),
         granted: vec![],
+        license: None,
     });
     none(&host_calls);
     write_record(&folder, &lock, server.port(), &TOKEN.replace('a', "b"));

@@ -465,8 +465,13 @@ impl Driver {
     /// Opens `plugin`'s listing on the marketplace to buy it, or (`restore`) the page that
     /// activates this device for a license bought before (ADR 0033 §4); nothing for a plugin
     /// that isn't paid.
-    pub fn open_license(&self, plugin: &str, restore: bool) -> Vec<HostCall> {
-        let page = self.manager.license_page(plugin, restore);
+    pub fn open_license(
+        &mut self,
+        plugin: &str,
+        restore: bool,
+        timers: &dyn Scheduler,
+    ) -> Vec<HostCall> {
+        let page = self.manager.open_license(plugin, restore, timers);
         page.map(HostCall::Open).into_iter().collect()
     }
 
@@ -739,6 +744,18 @@ impl Driver {
         self.manager.grant(plugin, granted, &mut self.permissions)?;
         self.stage.set_may_alert(plugin, may_alert);
         Ok(self.finish(timers))
+    }
+
+    /// Stores `plugin`'s license token, or a guest app's plugin's that its app sent; see
+    /// [`Manager::set_license`].
+    pub fn set_license(
+        &mut self,
+        plugin: &str,
+        token: Option<String>,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, ManagerError> {
+        let effects = (self.manager).set_license(plugin, token, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
     }
 
     fn carry_out(&mut self, effects: Vec<Effect>, timers: &dyn Scheduler) -> Vec<HostCall> {

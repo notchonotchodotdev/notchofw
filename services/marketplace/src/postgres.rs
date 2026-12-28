@@ -81,6 +81,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "check claims",
         include_str!("../migrations/0014_check_claims.sql"),
     ),
+    (
+        16,
+        "device licenses",
+        include_str!("../migrations/0016_device_licenses.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {

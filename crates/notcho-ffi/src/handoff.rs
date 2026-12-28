@@ -223,12 +223,13 @@ impl Shared {
             return;
         };
         let mut registered = lock(&self.registered);
-        // Grants sent again unchanged change nothing on the host.
+        // Grants and a license token sent again unchanged change nothing on the host.
         if *registered {
             let granted = listed.granted.clone();
             client.grants(Grants {
                 plugin: id.clone(),
                 granted,
+                license: listed.token.clone(),
             });
         } else {
             client.register(id, self.register(package, listed));
@@ -249,6 +250,7 @@ impl Shared {
             app: self.guest_app(),
             runtime: self.me.runtime.version.to_string(),
             abi: self.me.runtime.abi,
+            license: listed.token.clone(),
         }
     }
 
@@ -492,9 +494,10 @@ impl Host for HostSide {
             let manifest = driver.manager().manifest(&grants.plugin).filter(|_| owned);
             let held = manifest.map(|manifest| granted(manifest, &grants.granted));
             held.map(|held| {
-                driver
-                    .grant(&grants.plugin, held, timers)
-                    .unwrap_or_default()
+                let mut calls = (driver.grant(&grants.plugin, held, timers)).unwrap_or_default();
+                let licensed = driver.set_license(&grants.plugin, grants.license, timers);
+                calls.extend(licensed.unwrap_or_default());
+                calls
             })
             .unwrap_or_default()
         });
@@ -567,6 +570,7 @@ impl Shared {
             granted: register.grants,
             store,
             app: register.app.name,
+            license: register.license,
         };
         let calls = driver.host_guest(guest, timers);
         (calls.unwrap_or_default(), Admission::Host(manifest))
