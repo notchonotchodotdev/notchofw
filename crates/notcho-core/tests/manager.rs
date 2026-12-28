@@ -2139,6 +2139,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 license: None,
                 trial_days: None,
                 token: None,
+                device: None,
             },
             InstalledPlugin {
                 id: OTHER.to_owned(),
@@ -2154,6 +2155,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 license: None,
                 trial_days: None,
                 token: None,
+                device: None,
             },
         ]
     );
@@ -2860,7 +2862,7 @@ mod licensed {
     use super::*;
     use notcho_core::license::{
         Kind, License, LicenseRevocation, LicenseState, Licenses, RefreshRequest, issue,
-        revoke_license,
+        proven_device, revoke_license,
     };
     use notcho_core::network::{HttpError, HttpResponse};
     use notcho_core::signature::DeveloperKey;
@@ -3202,6 +3204,107 @@ mod licensed {
     }
 
     #[test]
+    fn a_guest_s_token_runs_only_for_the_device_key_its_app_proved() {
+        // NOT-543: a token copied to another machine doesn't run there through a guest app.
+        let mut rig = paid(true);
+        rig.launch();
+        let license = License {
+            id: "lic_g".to_owned(),
+            plugin: GUEST.to_owned(),
+            kind: Kind::Purchase,
+            versions: None,
+            device: key(4).public().to_string(),
+            issued: NOW,
+            expires: None,
+            refresh: None,
+        };
+        let store = Arc::new(MemoryKvStore::default());
+        let paid_guest = |device| {
+            let mut guest = guest("1.0.0", &store);
+            let mut manifest = manifest(GUEST, "1.0.0", &["storage", "notch.alert"]);
+            manifest["license"] = json!({ "marketplace": MARKET });
+            guest.package = zip(&manifest);
+            guest.license = Some(issue(&license, &key(7)).to_json());
+            guest.device = device;
+            guest
+        };
+        // Another device's key, proved.
+        rig.host_guest(paid_guest(Some(key(3).public()))).unwrap();
+        assert!(!rig.running(GUEST));
+        assert_eq!(rig.manager.license(GUEST), Some(LicenseState::WrongDevice));
+        let listed = rig.manager.plugins(&[]);
+        let hosted = listed.iter().find(|p| p.id == GUEST).unwrap();
+        let fingerprint = key(3).public().fingerprint();
+        assert_eq!(hosted.device.as_deref(), Some(fingerprint.as_str()));
+        // No key proved (an older guest app): nothing runs, and no device shows.
+        rig.drop_guest(GUEST).unwrap();
+        rig.host_guest(paid_guest(None)).unwrap();
+        assert!(!rig.running(GUEST));
+        assert_eq!(rig.manager.license(GUEST), Some(LicenseState::WrongDevice));
+        let listed = rig.manager.plugins(&[]);
+        let hosted = listed.iter().find(|p| p.id == GUEST).unwrap();
+        assert_eq!(hosted.device, None);
+    }
+
+    #[test]
+    fn settings_shows_this_device_s_fingerprint_beside_a_paid_plugin_s_license() {
+        // NOT-543: the buy and restore pages show it too, so a crafted link's device shows.
+        let rig = paid(true);
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        let fingerprint = key(5).public().fingerprint();
+        assert_eq!(plugin.device.as_deref(), Some(fingerprint.as_str()));
+        assert_eq!(
+            serde_json::to_value(&plugin).unwrap()["device"],
+            fingerprint
+        );
+        // No device key: none to show; a free plugin has no license to show it by.
+        let [plugin] = paid(false).manager.plugins(&[]).try_into().unwrap();
+        assert_eq!(plugin.device, None);
+        assert!(
+            serde_json::to_value(&plugin)
+                .unwrap()
+                .get("device")
+                .is_none()
+        );
+        let [plugin] = rig_free().manager.plugins(&[]).try_into().unwrap();
+        assert_eq!(plugin.device, None);
+    }
+
+    #[test]
+    fn a_token_is_listed_for_a_guest_app_to_hand_over_only_while_it_runs_here() {
+        // NOT-543: a guest app sends its host only a token its own check lets run.
+        let mut rig = paid(true);
+        rig.launch();
+        let license = License {
+            id: "lic_o".to_owned(),
+            plugin: ID.to_owned(),
+            kind: Kind::Purchase,
+            versions: None,
+            device: key(4).public().to_string(),
+            issued: NOW,
+            expires: None,
+            refresh: None,
+        };
+        rig.set_license(Some(issue(&license, &key(7)).to_json()))
+            .unwrap();
+        assert_eq!(rig.manager.license(ID), Some(LicenseState::WrongDevice));
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert_eq!(plugin.token, None);
+        rig.set_license(Some(purchase())).unwrap();
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert_eq!(plugin.token, Some(purchase()));
+    }
+
+    #[test]
+    fn this_app_proves_its_device_key_for_a_host_s_nonce() {
+        // NOT-543: what a guest app sends with its plugin; a host without a device key has none.
+        let rig = paid(true);
+        let proof = rig.manager.device_proof("n1").unwrap();
+        assert_eq!(proven_device(&proof, "n1"), Some(key(5).public()));
+        assert_eq!(paid(false).manager.device_proof("n1"), None);
+    }
+
+    #[test]
     fn a_guest_s_paid_plugin_does_not_run_without_its_token() {
         let mut rig = rig(&[], []);
         rebuild(&mut rig, true);
@@ -3245,6 +3348,7 @@ mod licensed {
         manifest["license"] = json!({ "marketplace": MARKET });
         guest.package = zip(&manifest);
         guest.license = Some(sent.clone());
+        guest.device = Some(key(4).public());
         let effects = rig.host_guest(guest).unwrap();
         assert!(rig.running(GUEST), "{effects:?}");
         assert_eq!(
@@ -3255,6 +3359,9 @@ mod licensed {
         let hosted = listed.iter().find(|p| p.id == GUEST).unwrap();
         assert_eq!(hosted.token.as_deref(), Some(sent.as_str()));
         assert!(serde_json::to_value(hosted).unwrap().get("token").is_none());
+        // Settings shows the guest's device, which its app's buy and restore pages show (NOT-543).
+        let fingerprint = key(4).public().fingerprint();
+        assert_eq!(hosted.device.as_deref(), Some(fingerprint.as_str()));
 
         // Its app's token went: it stops; another starts it again.
         let mut effects = (rig.manager)
@@ -4023,6 +4130,7 @@ fn guest(version: &str, store: &Arc<MemoryKvStore>) -> Guest {
         store: store.clone(),
         app: "Pomodoro".to_owned(),
         license: None,
+        device: None,
         open_license: Arc::new(|_| {}),
     }
 }
@@ -4097,6 +4205,7 @@ fn a_guest_plugin_is_listed_from_its_app_and_its_toggle_stops_and_starts_it() {
             license: None,
             trial_days: None,
             token: None,
+            device: None,
         },
         "first, as the user ordered it"
     );

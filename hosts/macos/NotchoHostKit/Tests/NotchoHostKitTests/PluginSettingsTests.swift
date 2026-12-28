@@ -101,6 +101,15 @@ func aPaidPluginShowsItsLicense(state: String, text: String, runs: Bool) {
     #expect(sent() == [.openLicense(plugin: "dev.p", restore: false), .openLicense(plugin: "dev.p", restore: true)])
 }
 
+/// A paid plugin shows its device's fingerprint, as the buy and restore pages do (NOT-543): a crafted link shows.
+@Test func aPaidPluginShowsItsDevicesFingerprint() {
+    let json =
+        #"[{"id":"dev.p","name":"P","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"license":"missing","device":"3475 0f98 bd59 fcfc"}]"#
+    let plugin = InstalledPlugin.list(json: json)![0]
+    #expect(plugin.device == "3475 0f98 bd59 fcfc" && plugin.deviceLine == "This device: 3475 0f98 bd59 fcfc")
+    #expect(InstalledPlugin.list(json: "[\(weatherJSON)]")![0].deviceLine == nil, "a free plugin, or an older core")
+}
+
 @Test func aFreePluginOrAStateThisHostDoesNotKnowShowsNoLicense() {
     #expect(InstalledPlugin.list(json: "[\(weatherJSON)]")![0].licenseStatus == nil)
     let plugin = InstalledPlugin(
@@ -114,6 +123,7 @@ func aPaidPluginShowsItsLicense(state: String, text: String, runs: Bool) {
     #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"blocked":"yes"}]"#,
     #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"license":1}]"#,
     #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"trialDays":"1"}]"#,
+    #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"device":1}]"#,
 ])
 func aMalformedListDoesNotParse(json: String) {
     #expect(InstalledPlugin.list(json: json) == nil)

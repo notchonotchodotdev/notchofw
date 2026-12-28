@@ -25,13 +25,25 @@ const REPORT_WINDOW: i64 = 3600;
 const CHECKOUTS_PER_ACCOUNT: u32 = 10;
 const CHECKOUTS_PER_IP: u32 = 30;
 const CHECKOUT_WINDOW: i64 = 3600;
-/// Device deactivations per license in 30 days: each frees a slot for a new token.
+/// Device deactivations per license in any 30 days: each frees a slot for a new token.
 const DEACTIVATIONS: u32 = 5;
 const DEACTIVATION_WINDOW: i64 = 30 * 86_400;
 /// License refreshes per device key an hour (NOT-540): a day's check and the claims after two
 /// Buy… or Restore Purchase… (20 each) fit.
 const REFRESHES: u32 = 60;
 const REFRESH_WINDOW: i64 = 3600;
+
+/// What a per-IP limit counts `ip` as: an IPv6 client by its /64, which one host or home is
+/// given whole (NOT-543); anything else as it is.
+fn network(ip: &str) -> String {
+    match ip.parse::<std::net::Ipv6Addr>() {
+        Ok(v6) => format!(
+            "{}/64",
+            std::net::Ipv6Addr::from(v6.to_bits() & !u128::from(u64::MAX))
+        ),
+        Err(_) => ip.to_owned(),
+    }
+}
 
 impl Marketplace {
     /// Counts one `key` event; `RateLimited` past `limit` in the window.
@@ -46,16 +58,24 @@ impl Marketplace {
     /// Counts a sign-in link for `email` from `ip`: the IP first, so a refused IP doesn't use up
     /// the address's links.
     pub(super) async fn limit_link(&self, email: &str, ip: &str) -> Result<()> {
-        self.limit(&format!("link-ip:{ip}"), LINKS_PER_IP, LINK_WINDOW)
-            .await?;
+        self.limit(
+            &format!("link-ip:{}", network(ip)),
+            LINKS_PER_IP,
+            LINK_WINDOW,
+        )
+        .await?;
         self.limit(&format!("link:{email}"), LINKS_PER_ADDRESS, LINK_WINDOW)
             .await
     }
 
     /// Counts a sign-in started from `ip`: `what` is `device` or `github`.
     pub(super) async fn limit_start(&self, what: &str, ip: &str) -> Result<()> {
-        self.limit(&format!("{what}-ip:{ip}"), STARTS_PER_IP, START_WINDOW)
-            .await
+        self.limit(
+            &format!("{what}-ip:{}", network(ip)),
+            STARTS_PER_IP,
+            START_WINDOW,
+        )
+        .await
     }
 
     pub(super) async fn limit_totp(&self, account: &str) -> Result<()> {
@@ -86,7 +106,7 @@ impl Marketplace {
     /// Counts a checkout by the request's account from `ip`: the IP first, as for links.
     pub async fn count_checkout(&self, principal: &Principal, ip: &str) -> Result<()> {
         self.limit(
-            &format!("checkout-ip:{ip}"),
+            &format!("checkout-ip:{}", network(ip)),
             CHECKOUTS_PER_IP,
             CHECKOUT_WINDOW,
         )

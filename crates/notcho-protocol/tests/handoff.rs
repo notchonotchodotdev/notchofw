@@ -1,8 +1,8 @@
 //! The hosting handoff's records and payloads (ADR 0030, spec §15.8).
 
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HandoffHello, HostRecord, Join, LicensePage, NOTCHO_APP, Register, Runtime,
-    StorageWrite, Unregister, Yield, is_token,
+    DeviceProof, Grants, GuestApp, HandoffHello, HostRecord, Join, LicensePage, NOTCHO_APP,
+    Register, Runtime, StorageWrite, Unregister, Yield, is_token,
 };
 use notcho_protocol::permission::Permission;
 use serde_json::{Value, json};
@@ -137,7 +137,8 @@ fn register() -> Value {
         "app": { "name": "Weather", "bundleId": "com.example.weather", "icon": "iVBORw==" },
         "runtime": "1.1.0",
         "abi": 1,
-        "license": "{\"v\":1}"
+        "license": "{\"v\":1}",
+        "device": { "key": "ed25519:AAAA", "signature": "c2ln" }
     })
 }
 
@@ -161,6 +162,15 @@ fn a_register_carries_the_package_grants_storage_app_and_runtime() {
     );
     assert_eq!(read.runtime().unwrap(), Runtime::new("1.1.0", 1).unwrap());
     assert_eq!(read.license.as_deref(), Some("{\"v\":1}"), "its token");
+    let device = DeviceProof {
+        key: "ed25519:AAAA".into(),
+        signature: "c2ln".into(),
+    };
+    assert_eq!(
+        read.device,
+        Some(device),
+        "its device key's proof (NOT-543)"
+    );
     assert_eq!(serde_json::to_value(&read).unwrap(), register());
 }
 
@@ -169,16 +179,15 @@ fn a_register_without_storage_icon_or_license_has_none() {
     let mut bare = register();
     bare.as_object_mut().unwrap().remove("storage");
     bare.as_object_mut().unwrap().remove("license");
+    bare.as_object_mut().unwrap().remove("device");
     bare["app"].as_object_mut().unwrap().remove("icon");
     let read: Register = serde_json::from_value(bare).unwrap();
     assert!(read.storage.is_empty());
     assert_eq!(read.license, None);
-    assert!(
-        serde_json::to_value(&read)
-            .unwrap()
-            .get("license")
-            .is_none()
-    );
+    assert_eq!(read.device, None, "an older guest proves no device");
+    let written = serde_json::to_value(&read).unwrap();
+    assert!(written.get("license").is_none());
+    assert!(written.get("device").is_none());
     assert_eq!(read.app.icon, None);
     assert!(
         !serde_json::to_value(&read.app)

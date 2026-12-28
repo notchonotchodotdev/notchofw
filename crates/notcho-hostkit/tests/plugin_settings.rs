@@ -26,6 +26,7 @@ fn plugin(id: &str, enabled: bool, requested: &[&str], granted: &[&str]) -> Inst
         blocked: false,
         license: None,
         trial_days: None,
+        device: None,
     }
 }
 
@@ -64,6 +65,13 @@ fn the_core_s_list_parses_highest_priority_first() {
     assert_eq!(flagged.license.as_deref(), Some("trial"));
     assert_eq!(flagged.trial_days, Some(3));
     assert_eq!(list[1].trial_days, None);
+    assert_eq!(
+        list[1].device, None,
+        "a free plugin, or an older core's list"
+    );
+    let paid = r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"license":"missing","device":"3475 0f98 bd59 fcfc"}]"#;
+    let [paid] = InstalledPlugin::list(paid).unwrap().try_into().unwrap();
+    assert_eq!(paid.device.as_deref(), Some("3475 0f98 bd59 fcfc"));
     assert_eq!(InstalledPlugin::list("[]"), Some(Vec::new()));
 }
 
@@ -81,6 +89,7 @@ fn a_list_that_doesn_t_parse_is_none() {
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"license":1}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"trialDays":"3"}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"trialDays":65536}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"device":1}]"#,
     ] {
         assert_eq!(InstalledPlugin::list(json), None, "{json}");
     }
@@ -325,6 +334,32 @@ fn a_paid_plugin_shows_its_license_a_note_while_it_runs_else_an_error() {
     // A state a newer core names shows nothing.
     let mut a = plugin("com.example.a", true, &[], &[]);
     a.license = Some("pending".to_owned());
+    let rows = pane(vec![a]).rows(&text);
+    assert_eq!(plugin_part(&rows).len(), 3, "toggle, detail and Uninstall…");
+}
+
+#[test]
+fn a_paid_plugin_shows_its_device_s_fingerprint_as_the_buy_and_restore_pages_do() {
+    // NOT-543: a buy or restore link crafted with another device's key shows on its page.
+    let text = HostText::new(&[]);
+    let mut a = plugin("com.example.a", true, &[], &[]);
+    (a.license, a.device) = (Some("missing".into()), Some("3475 0f98 bd59 fcfc".into()));
+    let rows = pane(vec![a]).rows(&text);
+    let shown = format!("This device: {}", ISOLATED("3475 0f98 bd59 fcfc"));
+    assert_eq!(
+        kinds(&plugin_part(&rows)[3..5]),
+        [
+            (&RowKind::Text, shown.as_str(), true),
+            (
+                &RowKind::Button(PaneAction::BuyLicense("com.example.a".into())),
+                "Buy…",
+                true
+            ),
+        ]
+    );
+    // A state a newer core names shows no device either.
+    let mut a = plugin("com.example.a", true, &[], &[]);
+    (a.license, a.device) = (Some("pending".into()), Some("3475 0f98 bd59 fcfc".into()));
     let rows = pane(vec![a]).rows(&text);
     assert_eq!(plugin_part(&rows).len(), 3, "toggle, detail and Uninstall…");
 }

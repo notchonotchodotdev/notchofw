@@ -35,7 +35,8 @@ const ACCOUNT: &str = "notcho-account-v1\n";
 pub struct PublicKey([u8; 32]);
 
 impl PublicKey {
-    /// The first 8 bytes of the key's SHA-256 in hex, as four groups: `3f2a 91c0 7be4 05d1`.
+    /// The first 8 bytes of the key's SHA-256 in hex, as four groups: `3f2a 91c0 7be4 05d1`. The
+    /// buy and restore pages show a device key's, and so does notcho's Settings (NOT-543).
     #[must_use]
     pub fn fingerprint(&self) -> String {
         let digest = Sha256::digest(self.0);

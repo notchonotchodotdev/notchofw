@@ -19,8 +19,10 @@ use std::time::Duration;
 use hmac::{Hmac, KeyInit, Mac};
 use notcho_core::handoff::{App, HandoffFolder, HostLock, Step, elect, token};
 use notcho_core::l10n;
+use notcho_core::license::proven_device;
+use notcho_core::signature::PublicKey;
 use notcho_protocol::handoff::{
-    Grants, HandoffHello, HostRecord, Join, LicensePage, MAX_REGISTER_BYTES, Register,
+    DeviceProof, Grants, HandoffHello, HostRecord, Join, LicensePage, MAX_REGISTER_BYTES, Register,
     StorageWrite, Unregister, Yield,
 };
 use notcho_protocol::wire::{
@@ -92,7 +94,9 @@ pub fn proof(token: &str, side: Side, nonce: &str) -> String {
 /// What the host's server hands the app: what each guest connection sends once its `hello` had
 /// the token. Called on the connection's thread.
 pub trait Host: Send + Sync {
-    fn register(&self, connection: u64, register: Register);
+    /// `device` is the guest app's device key, when `register` proved it for this connection's
+    /// nonce (NOT-543).
+    fn register(&self, connection: u64, register: Register, device: Option<PublicKey>);
     fn unregister(&self, connection: u64, plugin: String);
     fn grants(&self, connection: u64, grants: Grants);
     /// notcho.app joins: it has no plugin to hand over.
@@ -239,7 +243,8 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
         Err(refusal) => return respond(&mut stream, refusal.status(), "text/plain", &[]),
     };
     let mut socket = upgrade(stream, &accept, FRAME_LIMIT)?;
-    match hello(&mut socket, &shared.token)? {
+    let nonce = new_token()?;
+    match hello(&mut socket, &shared.token, &nonce)? {
         Ok(reply) => socket
             .send(Message::text(reply))
             .map_err(io::Error::other)?,
@@ -253,6 +258,7 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
         id: connection,
         socket,
         shared,
+        nonce,
     };
     let ended = guest.run(&outbox);
     guests().remove(&connection);
@@ -260,9 +266,14 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     ended
 }
 
-/// Waits up to `HEAD_TIMEOUT` for the guest's `hello`: the reply, the host's own proof, when it
-/// proves it knows the token and shares a version, else why the connection closes.
-fn hello(socket: &mut WebSocket<Pumped>, token: &str) -> io::Result<Result<String, &'static str>> {
+/// Waits up to `HEAD_TIMEOUT` for the guest's `hello`: the reply, the host's own proof and its
+/// `nonce` for the guest's device proof, when it proves it knows the token and shares a version,
+/// else why the connection closes.
+fn hello(
+    socket: &mut WebSocket<Pumped>,
+    token: &str,
+    nonce: &str,
+) -> io::Result<Result<String, &'static str>> {
     socket.get_mut().set_wait(HEAD_TIMEOUT);
     let read = socket.read().map_err(io::Error::other)?;
     socket.get_mut().set_wait(POLL);
@@ -282,7 +293,7 @@ fn hello(socket: &mut WebSocket<Pumped>, token: &str) -> io::Result<Result<Strin
     };
     let proved = (hello.nonce.as_deref().zip(hello.proof.as_deref()))
         .filter(|(nonce, sent)| same(sent.as_bytes(), proof(token, Side::Guest, nonce).as_bytes()));
-    let Some((nonce, _)) = proved else {
+    let Some((guest_nonce, _)) = proved else {
         return Ok(Err("wrong token"));
     };
     if negotiate(PROTOCOL_VERSIONS, &hello.versions).is_err() {
@@ -290,8 +301,8 @@ fn hello(socket: &mut WebSocket<Pumped>, token: &str) -> io::Result<Result<Strin
     }
     let reply = HandoffHello {
         versions: PROTOCOL_VERSIONS.to_vec(),
-        nonce: None,
-        proof: Some(proof(token, Side::Host, nonce)),
+        nonce: Some(nonce.to_owned()),
+        proof: Some(proof(token, Side::Host, guest_nonce)),
     };
     Ok(Ok(envelope("hello", None, reply)))
 }
@@ -309,6 +320,8 @@ struct Connection<'a> {
     id: u64,
     socket: WebSocket<Pumped>,
     shared: &'a Shared,
+    /// The host's hello nonce, which the guest's device proof signs.
+    nonce: String,
 }
 
 impl Connection<'_> {
@@ -352,9 +365,11 @@ impl Connection<'_> {
         let id = envelope.id.as_deref();
         let host = &self.shared.host;
         let served = match envelope.kind {
-            MessageType::HandoffRegister => {
-                payload(envelope.payload).map(|r| host.register(self.id, r))
-            }
+            MessageType::HandoffRegister => payload(envelope.payload).map(|r: Register| {
+                let device =
+                    (r.device.as_ref()).and_then(|proof| proven_device(proof, &self.nonce));
+                host.register(self.id, r, device);
+            }),
             MessageType::HandoffUnregister => payload(envelope.payload)
                 .map(|Unregister { plugin }| host.unregister(self.id, plugin)),
             MessageType::HandoffGrants => {
@@ -408,6 +423,9 @@ pub trait Guest: Send + Sync {
     /// The user chose Buy… or Restore Purchase… for the guest's paid plugin on the host
     /// (NOT-540): the app opens the page with its own device key.
     fn license(&self, page: LicensePage);
+    /// The app's proof of its device key for the host's hello `nonce`, sent with its register
+    /// (NOT-543); `None` without a device key.
+    fn device_proof(&self, nonce: &str) -> Option<DeviceProof>;
 }
 
 /// What the client registers, and a message for the connection it is on.
@@ -419,6 +437,8 @@ struct Registered {
     join: Option<Join>,
     /// The connection the client is on, while it has one.
     outbox: Option<Sender<String>>,
+    /// The app's device proof for that connection's host, which sent a nonce (NOT-543).
+    device: Option<DeviceProof>,
 }
 
 struct GuestShared {
@@ -451,8 +471,9 @@ impl Client {
 
     /// Hands `plugin` over with `register`, now if connected and again on every new connection; a
     /// later call replaces it, which the host takes as an update.
-    pub fn register(&self, plugin: &str, register: Register) {
+    pub fn register(&self, plugin: &str, mut register: Register) {
         let mut registered = self.0.registered();
+        register.device.clone_from(&registered.device);
         let text = envelope("handoff.register", None, &register);
         registered.plugin = Some((plugin.to_owned(), register));
         if let Some(outbox) = &registered.outbox {
@@ -557,9 +578,10 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
             Step::Register(record) => {
                 told = None;
                 match connect(&record) {
-                    Ok(mut socket) => {
+                    Ok((mut socket, nonce)) => {
                         streak.reached(guest);
-                        _ = serve_guest(&mut socket, guest, shared);
+                        let device = nonce.and_then(|nonce| guest.device_proof(&nonce));
+                        _ = serve_guest(&mut socket, guest, shared, device);
                     }
                     Err(_) => streak.missed(guest),
                 }
@@ -587,8 +609,9 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
     }
 }
 
-/// Connects to the host `record` names, past a `hello` in which each side proves the token.
-fn connect(record: &HostRecord) -> io::Result<WebSocket<Pumped>> {
+/// Connects to the host `record` names, past a `hello` in which each side proves the token; with
+/// the host's nonce, which an older host doesn't send.
+fn connect(record: &HostRecord) -> io::Result<(WebSocket<Pumped>, Option<String>)> {
     let host = SocketAddr::from(([127, 0, 0, 1], record.port));
     let stream = TcpStream::connect_timeout(&host, CONNECT_TIMEOUT)?;
     let stream = Pumped::new(stream, HEAD_TIMEOUT)?;
@@ -612,16 +635,15 @@ fn connect(record: &HostRecord) -> io::Result<WebSocket<Pumped>> {
         Message::Text(text) => Envelope::parse(&text).ok(),
         _ => None,
     };
-    let host_proof = match answered {
+    let host_hello = match answered {
         Some(Incoming::Message(Envelope {
             kind: MessageType::Hello,
             payload,
             ..
-        })) => serde_json::from_value::<HandoffHello>(payload)
-            .ok()
-            .and_then(|hello| hello.proof),
+        })) => serde_json::from_value::<HandoffHello>(payload).ok(),
         _ => None,
     };
+    let (host_proof, host_nonce) = host_hello.map_or((None, None), |h| (h.proof, h.nonce));
     // A host that can't prove the token (a stale `host.json`, another process on its port) gets
     // nothing: not the package, the grants or the storage.
     let expected = proof(&record.token, Side::Host, &nonce);
@@ -629,28 +651,32 @@ fn connect(record: &HostRecord) -> io::Result<WebSocket<Pumped>> {
         return Err(io::Error::other("the host didn't prove it knows the token"));
     }
     socket.get_mut().set_wait(POLL);
-    Ok(socket)
+    Ok((socket, host_nonce))
 }
 
-/// Serves the connection until it drops or the client stops.
+/// Serves the connection until it drops or the client stops, its registers proving `device`.
 fn serve_guest(
     socket: &mut WebSocket<Pumped>,
     guest: &dyn Guest,
     shared: &GuestShared,
+    device: Option<DeviceProof>,
 ) -> io::Result<()> {
     let (sender, outbox) = mpsc::channel();
     {
         let mut registered = shared.registered();
-        if let Some((_, register)) = &registered.plugin {
-            _ = sender.send(envelope("handoff.register", None, register));
+        if let Some((_, register)) = &mut registered.plugin {
+            register.device.clone_from(&device);
+            _ = sender.send(envelope("handoff.register", None, &*register));
         }
+        registered.device = device;
         if let Some(join) = &registered.join {
             _ = sender.send(envelope("handoff.join", None, join));
         }
         registered.outbox = Some(sender);
     }
     let served = serve_connected(socket, &outbox, guest, shared);
-    shared.registered().outbox = None;
+    let mut registered = shared.registered();
+    (registered.outbox, registered.device) = (None, None);
     served
 }
 

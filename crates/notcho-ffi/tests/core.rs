@@ -16,6 +16,7 @@ use notcho_core::handoff::HandoffFolder;
 use notcho_core::installer::{DirPluginFiles, PluginFiles};
 use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::package::Package;
+use notcho_core::signature::PublicKey;
 use notcho_devserver::handoff::{Host, Server, Side, proof};
 use notcho_ffi::{
     Clipboard, Core, CoreConfig, CoreError, DeveloperEvents, DeveloperListener, Handoff,
@@ -2056,9 +2057,10 @@ fn a_guest_hands_its_plugin_over_gets_its_storage_back_and_takes_over_when_the_h
 }
 
 #[test]
-fn a_guest_hands_its_paid_plugin_over_with_its_license_token() {
-    // NOT-537: the host checks the token the guest holds (no license key ships yet, so it reads as
-    // invalid rather than missing).
+fn a_guest_hands_its_paid_plugin_over_with_the_device_key_it_proves() {
+    // NOT-537, NOT-543: the guest hands over the token it holds only once its own check lets it
+    // run (no license key ships yet, so this one doesn't), and proves its device key, which the
+    // host checks a token against and Settings shows.
     let dir = TempDir::new().unwrap();
     let (host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
     let data = dir.path().join("guest");
@@ -2085,9 +2087,12 @@ fn a_guest_hands_its_paid_plugin_over_with_its_license_token() {
     let (guest_core, guest) = app_core(&data, "1.0.0", true);
     let path = Some(path.to_string_lossy().into_owned());
     let _guest_handoff = handoff(&guest_core, dir.path(), "Pomodoro", path, &guest);
-    host.wait_for("its token reached the host", |_| {
-        guest_listed(&host).is_some_and(|p| p["license"] == "invalid")
+    host.wait_for("its device key reached the host", |_| {
+        guest_listed(&host).is_some_and(|p| p["license"] == "missing" && p["device"].is_string())
     });
+    let own = guest_listed(&guest).unwrap();
+    assert_eq!(own["license"], "invalid", "{own}");
+    assert_eq!(guest_listed(&host).unwrap()["device"], own["device"]);
     // Restore Purchase… for it on the host: the guest opens the page with its own device key
     // (NOT-540), and the host opens none.
     host_core.open_license(GUEST.to_owned(), true).unwrap();
@@ -2603,7 +2608,7 @@ fn a_host_whose_record_cannot_be_written_hosts_its_own_plugins_and_says_why() {
 struct Registers(Mutex<Sender<String>>);
 
 impl Host for Registers {
-    fn register(&self, _: u64, register: Register) {
+    fn register(&self, _: u64, register: Register, _: Option<PublicKey>) {
         _ = self.0.lock().unwrap().send(register.app.name);
     }
     fn unregister(&self, _: u64, _: String) {}

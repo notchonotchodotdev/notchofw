@@ -22,18 +22,22 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
     public let license: String?
     /// The days a paid plugin's trial has left; `nil` otherwise, or from an older core.
     public let trialDays: Int?
+    /// A paid plugin's device key's fingerprint, which the buy and restore pages show too (NOT-543); `nil` otherwise,
+    /// or from an older core.
+    public let device: String?
 
     public init(
         id: String, name: String, version: String, enabled: Bool, requested: [String], granted: [String], error: String?,
-        from: String? = nil, revoked: Bool = false, blocked: Bool = false, license: String? = nil, trialDays: Int? = nil
+        from: String? = nil, revoked: Bool = false, blocked: Bool = false, license: String? = nil, trialDays: Int? = nil,
+        device: String? = nil
     ) {
         (self.id, self.name, self.version, self.enabled) = (id, name, version, enabled)
         (self.requested, self.granted, self.error, self.from, self.revoked) = (requested, granted, error, from, revoked)
-        (self.blocked, self.license, self.trialDays) = (blocked, license, trialDays)
+        (self.blocked, self.license, self.trialDays, self.device) = (blocked, license, trialDays, device)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, version, enabled, requested, granted, error, from, revoked, blocked, license, trialDays
+        case id, name, version, enabled, requested, granted, error, from, revoked, blocked, license, trialDays, device
     }
 
     public init(from decoder: any Decoder) throws {
@@ -46,8 +50,12 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
             revoked: keys.decodeIfPresent(Bool.self, forKey: .revoked) ?? false,
             blocked: keys.decodeIfPresent(Bool.self, forKey: .blocked) ?? false,
             license: keys.decodeIfPresent(String.self, forKey: .license),
-            trialDays: keys.decodeIfPresent(Int.self, forKey: .trialDays))
+            trialDays: keys.decodeIfPresent(Int.self, forKey: .trialDays),
+            device: keys.decodeIfPresent(String.self, forKey: .device))
     }
+
+    /// Shown in Settings under a paid plugin's license: its device, as the buy and restore pages show it (NOT-543).
+    public var deviceLine: String? { device.map { String(localized: "This device: \($0)", bundle: .module) } }
 
     /// Shown under a guest app's plugin in Settings: where it comes from.
     public var source: String? { from.map { String(localized: "from \($0)", bundle: .module) } }

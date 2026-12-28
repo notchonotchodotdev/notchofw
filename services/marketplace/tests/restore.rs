@@ -84,6 +84,15 @@ fn restore_page(n: u8) -> String {
     format!("/restore/{ID}?device={}", device(n))
 }
 
+/// The line that shows which device a page acts for (NOT-543): a crafted link's device shows.
+fn this_device(n: u8) -> String {
+    let fingerprint = DeveloperKey::from_seed([n; 32]).public().fingerprint();
+    format!(
+        "<p>This device is <strong>{fingerprint}</strong> in notcho's Settings. \
+         If it shows another, don't go on.</p>"
+    )
+}
+
 #[tokio::test]
 async fn the_restore_page_activates_this_device_and_the_app_then_claims_its_token() {
     let shop = Shop::new();
@@ -104,6 +113,7 @@ async fn the_restore_page_activates_this_device_and_the_app_then_claims_its_toke
         "{}",
         page.body
     );
+    assert!(page.body.contains(&this_device(1)), "{}", page.body);
     // Each live license of the listing, with a form that activates the device.
     for (license, kind) in [(&bought, "Purchase"), (&trial, "Trial")] {
         assert!(
@@ -264,6 +274,7 @@ async fn the_buy_page_checks_out_for_this_device_which_the_payment_activates() {
     let page = get(&shop, &buy_page(1), Some(&session)).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("<h1>Buy Focus</h1>"), "{}", page.body);
+    assert!(page.body.contains(&this_device(1)), "{}", page.body);
     assert!(page.body.contains("$4.99"), "{}", page.body);
     assert!(
         page.body

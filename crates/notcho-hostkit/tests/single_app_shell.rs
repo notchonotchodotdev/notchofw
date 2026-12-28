@@ -21,6 +21,7 @@ fn plugin(id: &str, from: Option<&str>) -> InstalledPlugin {
         blocked: false,
         license: None,
         trial_days: None,
+        device: None,
     }
 }
 

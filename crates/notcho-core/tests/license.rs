@@ -9,9 +9,10 @@ use notcho_core::l10n;
 use notcho_core::license::{
     Check, DeviceKey, GRACE, Kind, LICENSE_KEYS, LICENSE_LIMIT, License, LicenseError, LicenseFile,
     LicenseState, REFRESH_LIMIT, RefreshAnswer, device_key, due, ended, issue, latest,
-    license_keys, refresh_request, revoke_license,
+    license_keys, prove_device, proven_device, refresh_request, revoke_license,
 };
 use notcho_core::signature::{DeveloperKey, PublicKey, canonical};
+use notcho_protocol::handoff::DeviceProof;
 use serde_json::{Value, json};
 
 const FOCUS: &str = "com.example.focus";
@@ -191,36 +192,39 @@ fn a_token_for_another_device_does_not_count() {
 }
 
 #[test]
-fn a_guest_app_s_token_is_checked_without_its_device() {
-    // The host checks a guest's token (ADR 0033 §4): bound to the guest's key, not the host's.
+fn a_guest_app_s_token_is_checked_against_the_device_key_it_proved() {
+    // The host checks a guest's token (ADR 0033 §4) against the guest's key, not the host's, and
+    // without a key the guest proved, no token runs (NOT-543).
     let mut guest = license(Kind::Purchase, None);
     guest.device = public(4).to_string();
     let keys = [public(7)];
-    let check = |token: &str, revoked: &[String]| {
+    let check = |token: &str, device: Option<&PublicKey>, revoked: &[String]| {
         LicenseState::of(
             Some(token),
             &Check {
                 plugin: FOCUS,
                 version: "1.0.0",
-                device: None,
+                device,
                 now: ISSUED,
                 keys: &keys,
                 revoked,
             },
         )
     };
+    let proved = public(4);
     assert_eq!(
-        check(&token(&guest), &[]),
+        check(&token(&guest), Some(&proved), &[]),
         LicenseState::Licensed { until: None }
     );
-    // Its signature, plugin and revocation still count.
+    assert_eq!(check(&token(&guest), None, &[]), LicenseState::WrongDevice);
+    // Its signature, plugin and revocation still count first.
     assert_eq!(
-        check(&token(&guest), &["lic_1".to_owned()]),
+        check(&token(&guest), None, &["lic_1".to_owned()]),
         LicenseState::Revoked
     );
     guest.plugin = "com.example.other".to_owned();
     assert!(matches!(
-        check(&token(&guest), &[]),
+        check(&token(&guest), None, &[]),
         LicenseState::Invalid(LicenseError::OtherPlugin(_))
     ));
 }
@@ -598,4 +602,32 @@ fn a_trial_says_how_many_days_are_left() {
         .days_left(ISSUED),
         None
     );
+}
+
+#[test]
+fn a_guest_proves_its_device_key_for_the_host_s_nonce_and_nothing_else_passes() {
+    // NOT-543: a guest app's token runs on the host only for the device key it proves.
+    let proof = prove_device(&key(5), "n1");
+    assert_eq!(proof.key, public(5).to_string());
+    assert_eq!(proven_device(&proof, "n1"), Some(public(5)));
+    // Another nonce: a proof made for an earlier hello doesn't pass again.
+    assert_eq!(proven_device(&proof, "n2"), None);
+    // Another key's signature, for the key it claims.
+    let claimed = DeviceProof {
+        key: public(6).to_string(),
+        ..proof.clone()
+    };
+    assert_eq!(proven_device(&claimed, "n1"), None);
+    // A key that doesn't read.
+    let unread = DeviceProof {
+        key: "ed25519:nope".to_owned(),
+        ..proof.clone()
+    };
+    assert_eq!(proven_device(&unread, "n1"), None);
+    // The device's signature for anything else (a refresh's label) isn't a proof.
+    let refresh = DeviceProof {
+        signature: key(5).sign_raw(b"notcho-device-v1\nn1"),
+        ..proof
+    };
+    assert_eq!(proven_device(&refresh, "n1"), None);
 }

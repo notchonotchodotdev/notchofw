@@ -61,6 +61,10 @@ impl CoreCommand {
 
 /// An item of the menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a menu holds a few items, each made once per list the core reports"
+)]
 pub enum MenuItem {
     /// Enables or disables the plugin.
     Plugin(InstalledPlugin),

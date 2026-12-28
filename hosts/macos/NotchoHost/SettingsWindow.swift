@@ -226,6 +226,7 @@ struct PluginRow: View {
                         Button("Restore Purchase…") { model.restoreLicense(plugin: plugin.id) }
                     }
                 }
+                if let device = plugin.deviceLine { Text(verbatim: device).font(.caption).foregroundStyle(.secondary) }
             }
         }
         .padding(.vertical, 4)

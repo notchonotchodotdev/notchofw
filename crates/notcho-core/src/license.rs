@@ -4,7 +4,8 @@
 //! expired or revoked. The check is offline and pure ([`LicenseState::of`]); the time it checks
 //! against never goes back ([`latest`]). A license revocation is signed by a license key over
 //! `notcho-license-revoke-v1\n`; a refresh request by the app's [`DeviceKey`] over
-//! `notcho-device-v1\n`. [`issue`] and [`revoke_license`] are the marketplace's side. Hosts
+//! `notcho-device-v1\n`, and a guest app's proof of that key to its host over
+//! `notcho-handoff-device-v1\n` ([`prove_device`]). [`issue`] and [`revoke_license`] are the marketplace's side. Hosts
 //! refresh due tokens ([`due`], [`RefreshAnswer`]) with a [`device_key`] kept in their data, and
 //! claim the tokens of paid plugins activated on that key since (`Refresh::plugins`).
 
@@ -15,6 +16,7 @@ use std::time::SystemTime;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use notcho_protocol::handoff::DeviceProof;
 use notcho_protocol::manifest::{engines_include, is_semver_range};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,6 +43,7 @@ const DAY: u64 = 24 * 60 * 60;
 const LICENSE: &str = "notcho-license-v1\n";
 const LICENSE_REVOKE: &str = "notcho-license-revoke-v1\n";
 const DEVICE: &str = "notcho-device-v1\n";
+const HANDOFF_DEVICE: &str = "notcho-handoff-device-v1\n";
 
 /// The device key port: the Ed25519 key each notcho app makes once and keeps in the OS keychain
 /// (ADR 0033 §3). It identifies nothing about the person or the machine.
@@ -214,7 +217,8 @@ pub struct Check<'a> {
     pub plugin: &'a str,
     /// The plugin's version.
     pub version: &'a str,
-    /// This app's device key; `None` for a guest app's token, bound to the guest's key.
+    /// The device key the token must be bound to: this app's, or the one a guest app proved for
+    /// its token (NOT-543); `None`, a guest that proved none, lets no token run.
     pub device: Option<&'a PublicKey>,
     /// Seconds since 1970 (UTC): the later of the clock and the latest time seen ([`latest`]).
     pub now: u64,
@@ -270,7 +274,7 @@ impl LicenseState {
         if check.revoked.contains(&license.id) {
             return Self::Revoked;
         }
-        if (check.device).is_some_and(|device| license.device != device.to_string()) {
+        if (check.device).is_none_or(|device| license.device != device.to_string()) {
             return Self::WrongDevice;
         }
         if (license.versions.as_deref()).is_some_and(|range| !engines_include(range, check.version))
@@ -443,6 +447,24 @@ pub fn refresh_request(
         signature: device.sign_raw(format!("{DEVICE}{}", canonical(&request)).as_bytes()),
         request,
     }
+}
+
+/// A guest app's proof to its host that it holds `device`: its signature over the host's hello
+/// `nonce` (the handoff, NOT-543).
+#[must_use]
+pub fn prove_device(device: &dyn DeviceKey, nonce: &str) -> DeviceProof {
+    DeviceProof {
+        key: device.public().to_string(),
+        signature: device.sign_raw(format!("{HANDOFF_DEVICE}{nonce}").as_bytes()),
+    }
+}
+
+/// The device key `proof` proves for the host's `nonce`; `None` when it doesn't.
+#[must_use]
+pub fn proven_device(proof: &DeviceProof, nonce: &str) -> Option<PublicKey> {
+    let key: PublicKey = proof.key.parse().ok()?;
+    key.verifies(HANDOFF_DEVICE, nonce, &proof.signature)
+        .then_some(key)
 }
 
 /// The id of `token` (a license token's JSON) once its `refresh` time has come at `now`; `None`

@@ -20,6 +20,7 @@ fn plugin(id: &str, name: &str, enabled: bool) -> InstalledPlugin {
         blocked: false,
         license: None,
         trial_days: None,
+        device: None,
     }
 }
 

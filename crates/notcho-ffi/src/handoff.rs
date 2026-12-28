@@ -21,9 +21,10 @@ use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::l10n::{self, Message};
 use notcho_core::manager::{Guest as GuestPlugin, InstalledPlugin};
 use notcho_core::package::read_package_file as read_package;
+use notcho_core::signature::PublicKey;
 use notcho_devserver::handoff::{Client, Guest, Host, Server, ToGuest, new_token};
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HostRecord, Join, LicensePage, Register, Runtime, StorageWrite,
+    DeviceProof, Grants, GuestApp, HostRecord, Join, LicensePage, Register, Runtime, StorageWrite,
 };
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::wire::{self, HostNotice};
@@ -251,6 +252,8 @@ impl Shared {
             runtime: self.me.runtime.version.to_string(),
             abi: self.me.runtime.abi,
             license: listed.token.clone(),
+            // The client proves the device key for each host's nonce (NOT-543).
+            device: None,
         }
     }
 
@@ -436,6 +439,16 @@ impl Guest for GuestSide {
         self.0.outdated(&update.arg("reason", notice.message));
     }
 
+    fn device_proof(&self, nonce: &str) -> Option<DeviceProof> {
+        let (sender, proved) = std::sync::mpsc::sync_channel(1);
+        let nonce = nonce.to_owned();
+        let queued = self.0.core.command(move |driver, _| {
+            _ = sender.send(driver.manager().device_proof(&nonce));
+            Vec::new()
+        });
+        queued.ok().and_then(|()| proved.recv().ok()).flatten()
+    }
+
     fn license(&self, page: LicensePage) {
         // Its core opens only an installed paid plugin's page: the app's own.
         _ = self.0.core.open_license(page.plugin, page.restore);
@@ -458,12 +471,12 @@ impl Guest for GuestSide {
 struct HostSide(Arc<Shared>);
 
 impl Host for HostSide {
-    fn register(&self, connection: u64, register: Register) {
+    fn register(&self, connection: u64, register: Register, device: Option<PublicKey>) {
         let shared = Arc::clone(&self.0);
         let guest = register.app.name.clone();
         let (sender, decided) = std::sync::mpsc::sync_channel(1);
         let queued = self.0.core.command(move |driver, timers| {
-            let (calls, decision) = shared.admit(driver, timers, connection, register);
+            let (calls, decision) = shared.admit(driver, timers, connection, register, device);
             _ = sender.send(decision);
             calls
         });
@@ -527,6 +540,7 @@ impl Shared {
         timers: &dyn notcho_core::scheduler::Scheduler,
         connection: u64,
         register: Register,
+        device: Option<PublicKey>,
     ) -> (Vec<notcho_core::host::HostCall>, Admission) {
         let (Ok(package), Ok(runtime)) = (register.package(), register.runtime()) else {
             let reason = Message::new("handoff-invalid");
@@ -585,6 +599,7 @@ impl Shared {
             store,
             app: register.app.name,
             license: register.license,
+            device,
             open_license: Arc::new(open_license),
         };
         let calls = driver.host_guest(guest, timers);

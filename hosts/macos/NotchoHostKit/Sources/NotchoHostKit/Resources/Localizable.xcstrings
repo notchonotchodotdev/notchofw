@@ -581,6 +581,16 @@
         }
       }
     },
+    "This device: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device: %@"
+          }
+        }
+      }
+    },
     "This replaces the installed plugin and keeps its data. " : {
       "localizations" : {
         "en" : {

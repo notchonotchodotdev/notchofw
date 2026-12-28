@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime};
 use notcho_protocol::bridge::{Environment, LoadInfo, Platform, PluginIdentity, Preferences};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
+use notcho_protocol::handoff::DeviceProof;
 use notcho_protocol::manifest::{Manifest, Version};
 use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::PublicState;
@@ -180,9 +181,14 @@ pub struct InstalledPlugin {
     /// The days a paid plugin's trial has left ([`LicenseState::days_left`]); `None` otherwise.
     #[serde(rename = "trialDays", skip_serializing_if = "Option::is_none")]
     pub trial_days: Option<u64>,
-    /// Its license token, which a guest app hands to the app that hosts (NOT-537); not shown.
+    /// Its license token, which a guest app hands to the app that hosts (NOT-537) only while it
+    /// runs here (NOT-543); not shown.
     #[serde(skip)]
     pub token: Option<String>,
+    /// A paid plugin's device key's fingerprint, shown beside its license as the buy and restore
+    /// pages show it (NOT-543): this app's, or the key a guest app proved; `None` otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 /// A guest app's plugin, as the host runs it (spec §15.8, ADR 0030): the package the app sent,
@@ -195,6 +201,8 @@ pub struct Guest {
     pub app: String,
     /// A paid plugin's license token, which its app holds (ADR 0033 §4, NOT-537).
     pub license: Option<String>,
+    /// The device key its app proved (NOT-543), which `license` must be bound to.
+    pub device: Option<PublicKey>,
     /// Has its app open the plugin's buy page, or (`true`) its restore page (`handoff.license`,
     /// NOT-540): the token is bound to the app's device key, so the app opens it and claims.
     pub open_license: Arc<dyn Fn(bool) + Send + Sync>,
@@ -211,6 +219,8 @@ struct Hosted {
     enabled: bool,
     /// The license token its app sent.
     license: Option<String>,
+    /// The device key its app proved.
+    device: Option<PublicKey>,
     open_license: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
@@ -339,6 +349,29 @@ impl Manager {
             Some(guest) => guest.license.as_deref(),
             None => self.registry.get(plugin).and_then(|e| e.license.as_deref()),
         }
+    }
+
+    /// The device key `plugin`'s token must be bound to: the one its guest app proved, else this
+    /// app's (NOT-543).
+    fn device(&self, plugin: &str) -> Option<PublicKey> {
+        match self.guests.get(plugin) {
+            Some(guest) => guest.device,
+            None => (self.licenses.as_ref()).map(|licenses| licenses.device.public()),
+        }
+    }
+
+    /// `plugin`'s device key's fingerprint for Settings, when it is paid (NOT-543).
+    fn fingerprint(&self, plugin: &str) -> Option<String> {
+        self.license(plugin)?;
+        self.device(plugin).map(|device| device.fingerprint())
+    }
+
+    /// This app's proof of its device key for a host's hello `nonce`, which it sends with its
+    /// plugin as a guest (NOT-543); `None` without a device key.
+    #[must_use]
+    pub fn device_proof(&self, nonce: &str) -> Option<DeviceProof> {
+        let licenses = self.licenses.as_ref()?;
+        Some(license::prove_device(&*licenses.device, nonce))
     }
 
     /// The installed paid plugins whose license doesn't let them run, or runs as a trial: their
@@ -639,7 +672,7 @@ impl Manager {
     }
 
     /// What `token`, the license of `plugin` whose code has `manifest`, allows at `now`; `None`
-    /// for a free plugin. A guest's token is bound to its app's device key, which isn't checked.
+    /// for a free plugin. A guest's token is bound to the device key its app proved.
     fn license_state(
         &self,
         plugin: &str,
@@ -652,13 +685,13 @@ impl Manager {
             return Some(LicenseState::Missing);
         };
         let version = manifest.version().to_string();
-        let device = licenses.device.public();
+        let device = self.device(plugin);
         Some(LicenseState::of(
             token,
             &Check {
                 plugin,
                 version: &version,
-                device: (!self.guests.contains_key(plugin)).then_some(&device),
+                device: device.as_ref(),
                 now,
                 keys: licenses.keys.get(marketplace).map_or(&[], Vec::as_slice),
                 revoked: &self.registry.revoked_licenses(),
@@ -903,7 +936,9 @@ impl Manager {
                     blocked: manifest.is_some_and(|m| self.is_blocked(id, m)),
                     license: self.license(id).map(|state| state.name()),
                     trial_days: self.trial_days(id),
-                    token: entry.license.clone(),
+                    token: (entry.license.clone())
+                        .filter(|_| self.license(id).is_some_and(|state| state.runs())),
+                    device: self.fingerprint(id),
                 };
                 // The entries come by id, and the sort is stable.
                 ((ordered.unwrap_or(usize::MAX), Reverse(category)), plugin)
@@ -929,6 +964,7 @@ impl Manager {
                 license: self.license(id).map(|state| state.name()),
                 trial_days: self.trial_days(id),
                 token: guest.license.clone(),
+                device: self.fingerprint(id),
             };
             (
                 (ordered.unwrap_or(usize::MAX), Reverse(Some(category))),
@@ -1658,6 +1694,7 @@ impl Manager {
             granted,
             enabled,
             license: guest.license,
+            device: guest.device,
             open_license: guest.open_license,
         };
         self.guests.insert(id.clone(), hosted);

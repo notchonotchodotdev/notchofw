@@ -9,12 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use notcho_core::handoff::{App, HandoffFolder, HostLock};
+use notcho_core::license::{prove_device, proven_device};
+use notcho_core::signature::{DeveloperKey, PublicKey};
 use notcho_devserver::handoff::{
     Client, FRAME_LIMIT, Guest, Host, PATIENCE, RETRY, Server, Side, ToGuest, new_token, proof,
 };
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HostRecord, Join, LicensePage, MAX_REGISTER_BYTES, Register, Runtime,
-    StorageWrite,
+    DeviceProof, Grants, GuestApp, HostRecord, Join, LicensePage, MAX_REGISTER_BYTES, Register,
+    Runtime, StorageWrite,
 };
 use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::{HostNotice, Severity};
@@ -37,7 +39,7 @@ impl Calls {
 }
 
 impl Host for Calls {
-    fn register(&self, connection: u64, register: Register) {
+    fn register(&self, connection: u64, register: Register, device: Option<PublicKey>) {
         let grants = serde_json::to_string(&register.grants).unwrap();
         // The storage it hands over, when there is some.
         let storage = Some(Json::Object(register.storage))
@@ -47,8 +49,12 @@ impl Host for Calls {
         let license = (register.license.as_deref())
             .map(|l| format!(" license {l}"))
             .unwrap_or_default();
+        // The device key the guest proved (NOT-543).
+        let device = device
+            .map(|key| format!(" device {}", key.fingerprint()))
+            .unwrap_or_default();
         self.record(format!(
-            "register {connection} {} {grants}{storage}{license}",
+            "register {connection} {} {grants}{storage}{license}{device}",
             register.app.name
         ));
     }
@@ -104,6 +110,19 @@ impl Guest for Calls {
     fn license(&self, page: LicensePage) {
         self.record(format!("license {} {}", page.plugin, page.restore));
     }
+    fn device_proof(&self, nonce: &str) -> Option<DeviceProof> {
+        Some(prove_device(&device(), nonce))
+    }
+}
+
+/// The guest app's device key.
+fn device() -> DeveloperKey {
+    DeveloperKey::from_seed([4; 32])
+}
+
+/// How the host's record of a register ends when the guest proved [`device`].
+fn proved() -> String {
+    format!(" device {}", device().public().fingerprint())
 }
 
 static HELD: Mutex<Vec<HostLock>> = Mutex::new(Vec::new());
@@ -202,6 +221,45 @@ fn the_hosts_hello_proves_it_knows_the_token_for_the_guests_nonce() {
         reply["payload"]["proof"],
         json!(proof(TOKEN, Side::Host, NONCE))
     );
+    // And a fresh nonce of its own, for the guest to prove its device key with (NOT-543).
+    let nonce = reply["payload"]["nonce"].as_str().unwrap().to_owned();
+    assert!(notcho_protocol::handoff::is_token(&nonce), "{nonce}");
+    let mut again = connect(server.port());
+    send(&mut again, "hello", hello(TOKEN));
+    assert_ne!(read(&mut again)["payload"]["nonce"], json!(nonce));
+}
+
+#[test]
+fn a_register_s_device_key_counts_only_when_proved_for_this_connection_s_nonce() {
+    // NOT-543: a guest app's token runs on the host only for a device key the guest holds.
+    let (server, calls) = server();
+    let mut socket = connect(server.port());
+    send(&mut socket, "hello", hello(TOKEN));
+    let reply = read(&mut socket);
+    let nonce = reply["payload"]["nonce"].as_str().unwrap().to_owned();
+    let with = |device: Option<DeviceProof>| {
+        let mut register = register("Pomodoro");
+        register.device = device;
+        serde_json::to_value(register).unwrap()
+    };
+    send(
+        &mut socket,
+        "handoff.register",
+        with(Some(prove_device(&device(), &nonce))),
+    );
+    assert!(next(&calls).ends_with(&format!("[\"storage\"]{}", proved())));
+    // A proof for another nonce (the guest's own, say, or an earlier connection's) is none.
+    send(
+        &mut socket,
+        "handoff.register",
+        with(Some(prove_device(&device(), NONCE))),
+    );
+    assert!(next(&calls).ends_with("[\"storage\"]"));
+    // An older guest proves none.
+    send(&mut socket, "handoff.register", with(None));
+    assert!(next(&calls).ends_with("[\"storage\"]"));
+    let key = proven_device(&prove_device(&device(), &nonce), &nonce);
+    assert_eq!(key, Some(device().public()));
 }
 
 fn register(name: &str) -> Register {
@@ -217,6 +275,7 @@ fn register(name: &str) -> Register {
         runtime: "1.0.0".into(),
         abi: 1,
         license: None,
+        device: None,
     }
 }
 
@@ -512,9 +571,10 @@ fn a_guest_registers_hears_storage_and_notices_changes_grants_and_unregisters_on
     client.register("dev.example.p", register("Pomodoro"));
     let registered = next(&host_calls);
     let connection: u64 = registered.split(' ').nth(1).unwrap().parse().unwrap();
+    // With its device key, proved for the host's nonce (NOT-543).
     assert_eq!(
         registered,
-        format!("register {connection} Pomodoro [\"storage\"]")
+        format!("register {connection} Pomodoro [\"storage\"]{}", proved())
     );
     let mut entries = Map::new();
     entries.insert("count".into(), json!(1));
@@ -555,7 +615,7 @@ fn a_guest_registers_hears_storage_and_notices_changes_grants_and_unregisters_on
     );
     // A register again replaces the plugin: an update for the host.
     client.register("dev.example.p", register("Pomodoro2"));
-    assert!(next(&host_calls).ends_with("Pomodoro2 [\"storage\"]"));
+    assert!(next(&host_calls).ends_with(&format!("Pomodoro2 [\"storage\"]{}", proved())));
     client.stop();
     assert_eq!(
         next(&host_calls),
@@ -610,7 +670,9 @@ fn a_dropped_connection_reconnects_and_registers_again_with_the_latest_grants() 
     let (server, host_calls) = self::server();
     write_record(&folder, &lock, server.port(), TOKEN);
     // The register again carries the storage the guest has now, not what it first sent.
-    assert!(next(&host_calls).ends_with(r#"Pomodoro [] {"count":2} license {}"#));
+    // Its device key proved again, for the new connection's nonce.
+    let again = format!(r#"Pomodoro [] {{"count":2}} license {{}}{}"#, proved());
+    assert!(next(&host_calls).ends_with(&again));
     // Dropping the client takes the plugin back too.
     drop(client);
     assert!(next(&host_calls).starts_with("unregister"));
@@ -664,7 +726,7 @@ fn a_guest_waits_for_a_record_and_keeps_trying_a_stale_token_until_it_is_right()
     write_record(&folder, &lock, server.port(), &TOKEN.replace('a', "b"));
     none(&host_calls);
     write_record(&folder, &lock, server.port(), TOKEN);
-    assert!(next(&host_calls).ends_with("Pomodoro []"));
+    assert!(next(&host_calls).ends_with(&format!("Pomodoro []{}", proved())));
     none(&calls);
 }
 
@@ -715,7 +777,7 @@ fn a_guest_of_a_newer_major_version_still_registers_so_the_older_host_learns_to_
     let (guest, _calls) = recorder();
     let client = Client::start(folder.clone(), app("2.0.0"), guest);
     client.register("dev.example.p", register("Pomodoro"));
-    assert!(next(&host_calls).ends_with("Pomodoro [\"storage\"]"));
+    assert!(next(&host_calls).ends_with(&format!("Pomodoro [\"storage\"]{}", proved())));
 }
 
 fn join(name: &str) -> Join {
@@ -821,6 +883,32 @@ fn a_guest_never_sends_the_token_and_refuses_a_host_that_cannot_prove_it() {
         }
         client.stop();
         none(&calls);
+    }
+}
+
+#[test]
+fn a_guest_proves_its_device_key_only_to_a_host_that_sent_a_nonce() {
+    // NOT-543: an older host sends none, and checks no device key.
+    let replies: [fn(&str) -> Json; 2] = [
+        |nonce| json!({ "versions": [1], "proof": proof(TOKEN, Side::Host, nonce) }),
+        |nonce| json!({ "versions": [1], "proof": proof(TOKEN, Side::Host, nonce), "nonce": NONCE }),
+    ];
+    for (reply, proves) in replies.into_iter().zip([false, true]) {
+        let (_dir, folder) = folder();
+        let (_lock, heard) = impostor(&folder, reply);
+        let (guest, _calls) = recorder();
+        let client = Client::start(folder.clone(), app("1.0.0"), guest);
+        client.register("dev.example.p", register("Pomodoro"));
+        let sent = heard.recv_timeout(WAIT).unwrap();
+        let register = &sent[1]["payload"];
+        assert_eq!(sent[1]["type"], "handoff.register");
+        let device = register.get("device").cloned();
+        let device = device.map(|d| serde_json::from_value::<DeviceProof>(d).unwrap());
+        assert_eq!(device.is_some(), proves, "{register}");
+        if let Some(device) = device {
+            assert_eq!(proven_device(&device, NONCE), Some(self::device().public()));
+        }
+        client.stop();
     }
 }
 

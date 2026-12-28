@@ -3,7 +3,8 @@
 //! live license of the listing they hold. The app then claims the token with its next refresh,
 //! signed by the device key, so no token passes through the browser. notcho's Buy… opens the buy
 //! page, `/buy/<listing>?device=<device key>`, whose order's payment activates that device; and
-//! `/account/licenses` lists each license's devices, to deactivate one (NOT-540).
+//! `/account/licenses` lists each license's devices, to deactivate one (NOT-540). Both pages show
+//! the device key's fingerprint, as notcho's Settings does, so a crafted link shows (NOT-543).
 
 use std::fmt::Write as _;
 
@@ -30,6 +31,16 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
+/// Which device a page acts for: its key's fingerprint, which notcho's Settings shows too, so a
+/// link crafted with another device's key shows (NOT-543).
+fn this_device(device: &PublicKey) -> String {
+    format!(
+        "<p>This device is <strong>{}</strong> in notcho's Settings. If it shows another, don't \
+         go on.</p>\n",
+        device.fingerprint()
+    )
+}
+
 /// The licenses of listing `id` the account may activate the device on, a form each.
 pub(super) async fn restore_page(
     State(till): State<Arc<Payments>>,
@@ -40,7 +51,7 @@ pub(super) async fn restore_page(
     let device: PublicKey = (query.device.parse())
         .map_err(|_| invalid("device", "open this page from notcho's Restore Purchase…"))?;
     let licenses = till.restorable(&principal, &id).await?;
-    let mut main = "<h1>Restore your purchase</h1>\n".to_owned();
+    let mut main = format!("<h1>Restore your purchase</h1>\n{}", this_device(&device));
     if licenses.is_empty() {
         main.push_str(&format!(
             "<p>This account holds no license for this plugin.</p>\n\
@@ -106,11 +117,12 @@ pub(super) async fn buy_page(
         _ => "",
     };
     let main = format!(
-        "<h1>Buy {}</h1>\n<p>{}{per}. Once it is paid, notcho starts the plugin on this device \
+        "<h1>Buy {}</h1>\n{}<p>{}{per}. Once it is paid, notcho starts the plugin on this device \
          within a minute.</p>\n<form method=\"post\" action=\"/buy/{}\">\n\
          <input type=\"hidden\" name=\"device\" value=\"{}\">\n\
          <button type=\"submit\">Buy</button>\n</form>",
         esc(&name),
+        this_device(&device),
         dollars(price.cents),
         esc(&id),
         esc(&device.to_string()),

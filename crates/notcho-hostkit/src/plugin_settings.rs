@@ -39,9 +39,12 @@ pub struct InstalledPlugin {
     pub blocked: bool,
     /// A paid plugin's license state as the core names it (ADR 0033); `None` for a free plugin.
     pub license: Option<String>,
-    /// The days a paid plugin's trial has left; `None` otherwise, or from an older core. A
-    /// `u16` keeps the menu's items small, and a trial lasts days, not years.
+    /// The days a paid plugin's trial has left; `None` otherwise, or from an older core. A trial
+    /// lasts days, not years.
     pub trial_days: Option<u16>,
+    /// A paid plugin's device key's fingerprint, which the buy and restore pages show too
+    /// (NOT-543); `None` otherwise, or from an older core.
+    pub device: Option<String>,
 }
 
 impl InstalledPlugin {
@@ -81,6 +84,7 @@ impl InstalledPlugin {
                 None | Some(Value::Null) => None,
                 Some(days) => Some(days.as_u64().and_then(|d| u16::try_from(d).ok())?),
             },
+            device: optional("device")?,
         })
     }
 
@@ -584,7 +588,7 @@ impl SettingsPane {
 
 /// A paid plugin's license state (ADR 0033): a note while it lets the plugin run (a trial's with
 /// its days left), else an error with Buy… and Restore Purchase…; nothing for a state this host
-/// doesn't know.
+/// doesn't know. Then its device's fingerprint, as the buy and restore pages show it (NOT-543).
 fn license_rows(plugin: &InstalledPlugin, text: &HostText, rows: &mut Vec<Row>) {
     let Some(state) = plugin.license.as_deref() else {
         return;
@@ -613,6 +617,10 @@ fn license_rows(plugin: &InstalledPlugin, text: &HostText, rows: &mut Vec<Row>) 
     };
     let buys = kind == RowKind::Error;
     rows.push(Row::new(kind, text.render(&message), true));
+    if let Some(device) = &plugin.device {
+        let message = Message::new("settings-license-device").arg("device", device.as_str());
+        rows.push(Row::new(RowKind::Text, text.render(&message), true));
+    }
     if buys {
         let id = || plugin.id.clone();
         rows.push(Row::new(

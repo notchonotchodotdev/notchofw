@@ -1,5 +1,6 @@
 //! The real `Limiter`: rate-limit windows in Postgres (NOT-536), so every instance counts the same
-//! hits and a restart forgets none. Each hit is one upsert, so hits at the same time all count.
+//! hits and a restart forgets none. Each hit updates its key's row, so hits at the same time all
+//! count.
 
 use std::sync::Arc;
 
@@ -36,25 +37,31 @@ impl Limiter for PgLimiter {
         window: i64,
     ) -> BoxFuture<'a, Result<bool, PortError>> {
         let now = self.clock.now();
-        let ends = now - now.rem_euclid(window) + window;
         Box::pin(async move {
-            // A window that ended starts over, as in `MemoryLimiter`.
-            let count: i64 = sqlx::query_scalar(
-                "INSERT INTO rate_limits (key, count, ends) VALUES ($1, 1, $3) \
-                 ON CONFLICT (key) DO UPDATE SET \
-                     count = CASE WHEN rate_limits.ends <= $2 THEN 1 \
-                         ELSE rate_limits.count + 1 END, \
-                     ends = CASE WHEN rate_limits.ends <= $2 THEN EXCLUDED.ends \
-                         ELSE rate_limits.ends END \
-                 RETURNING count",
+            sqlx::query(
+                "INSERT INTO rate_limits (key, ends) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            )
+            .bind(key)
+            .bind(now + window)
+            .execute(&self.pool)
+            .await
+            .map_err(port_error)?;
+            // The row's lock queues hits at the same time, and each re-reads the hits before it.
+            let counted = sqlx::query(
+                "UPDATE rate_limits SET \
+                     hits = ARRAY(SELECT h FROM unnest(hits) h WHERE h > $2 - $4) || $2, \
+                     ends = $2 + $4 \
+                 WHERE key = $1 \
+                     AND cardinality(ARRAY(SELECT h FROM unnest(hits) h WHERE h > $2 - $4)) < $3",
             )
             .bind(key)
             .bind(now)
-            .bind(ends)
-            .fetch_one(&self.pool)
+            .bind(i64::from(limit))
+            .bind(window)
+            .execute(&self.pool)
             .await
             .map_err(port_error)?;
-            Ok(count <= i64::from(limit))
+            Ok(counted.rows_affected() == 1)
         })
     }
 

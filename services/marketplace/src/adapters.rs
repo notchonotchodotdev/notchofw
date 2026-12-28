@@ -289,12 +289,12 @@ impl Blobs for FsBlobs {
     }
 }
 
-/// Rate limits counted in fixed windows, in this process's memory, for tests and tools; the
-/// service counts in Postgres ([`crate::postgres::PgLimiter`]).
+/// Rate limits counted in this process's memory, for tests and tools; the service counts in
+/// Postgres ([`crate::postgres::PgLimiter`]).
 pub struct MemoryLimiter {
     clock: Arc<dyn Clock>,
-    /// Each key's count and when its window ends.
-    counts: Mutex<HashMap<String, (u32, i64)>>,
+    /// Each key's counted events' times, and when the last leaves its window.
+    counts: Mutex<HashMap<String, (Vec<i64>, i64)>>,
 }
 
 impl MemoryLimiter {
@@ -330,13 +330,14 @@ impl Limiter for MemoryLimiter {
     ) -> BoxFuture<'a, Result<bool, PortError>> {
         let now = self.clock.now();
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
-        let (count, ends) = counts.entry(key.to_owned()).or_insert((0, 0));
-        if *ends <= now {
-            *count = 0;
-            *ends = now - now.rem_euclid(window) + window;
+        let (hits, ends) = counts.entry(key.to_owned()).or_default();
+        hits.retain(|&at| at > now - window);
+        let counted = hits.len() < limit as usize;
+        if counted {
+            hits.push(now);
+            *ends = now + window;
         }
-        *count = count.saturating_add(1);
-        Box::pin(std::future::ready(Ok(*count <= limit)))
+        Box::pin(std::future::ready(Ok(counted)))
     }
 
     fn prune(&self) -> BoxFuture<'_, Result<(), PortError>> {

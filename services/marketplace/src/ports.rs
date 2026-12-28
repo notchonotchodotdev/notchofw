@@ -76,18 +76,18 @@ pub trait Blobs: Send + Sync {
     fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, PortError>>;
 }
 
-/// Counts events for rate limits (ADR 0032 §7), in fixed windows that start on a whole multiple
-/// of their length.
+/// Counts events for rate limits (ADR 0032 §7) in a sliding window: no fixed window's end lets
+/// twice the limit through (NOT-543).
 pub trait Limiter: Send + Sync {
-    /// Counts one more event under `key`; false once that makes more than `limit` in the current
-    /// window of `window` seconds.
+    /// Counts one more event under `key`, unless `limit` were counted in the last `window` seconds:
+    /// then false, and it isn't counted.
     fn hit<'a>(
         &'a self,
         key: &'a str,
         limit: u32,
         window: i64,
     ) -> BoxFuture<'a, Result<bool, PortError>>;
-    /// Forgets the counts whose window has ended.
+    /// Forgets the keys whose counted events all left their window.
     fn prune(&self) -> BoxFuture<'_, Result<(), PortError>>;
 }
 

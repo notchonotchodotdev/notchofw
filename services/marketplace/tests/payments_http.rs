@@ -215,8 +215,9 @@ async fn the_owner_deactivates_a_device_and_cant_buy_their_own_listing() {
     let paid = json!({ "model": "one-time", "cents": 199, "trial_days": 7 });
     api.json(Method::PUT, &price, &ada, &paid).await;
     let listing = json!({ "listing": ID });
+    let owner = shop.world.session("ada@example.com").await;
     for route in ["/v1/purchases", "/v1/trials"] {
-        let (status, body) = api.json(Method::POST, route, &ada, &listing).await;
+        let (status, body) = api.json(Method::POST, route, &owner, &listing).await;
         assert_eq!((status, code(&body)), (StatusCode::CONFLICT, "own_listing"));
     }
     let (_, trial) = api.json(Method::POST, "/v1/trials", &bob, &listing).await;
@@ -296,4 +297,32 @@ async fn a_refund_and_a_chargeback_reach_the_revocation_list_and_the_buyer() {
         .json(Method::POST, "/v1/purchases", &bob, &listing)
         .await;
     assert_eq!(status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn only_a_session_buys_tries_lists_activates_and_deactivates() {
+    // NOT-543: an API token, a CI publish token say, doesn't manage the account's licenses.
+    let (api, shop, ada, bob) = till().await;
+    let price = format!("/v1/listings/{ID}/price");
+    let paid = json!({ "model": "one-time", "cents": 199, "trial_days": 7 });
+    api.json(Method::PUT, &price, &ada, &paid).await;
+    let (_, trial) = (api.json(Method::POST, "/v1/trials", &bob, &json!({ "listing": ID }))).await;
+    let id = trial["id"].as_str().unwrap();
+    let ci = shop.world.publisher_token("cy@example.com", &key(2)).await;
+    let listing = json!({ "listing": ID });
+    let activate = json!({ "license": id, "device": device(1) });
+    let forbidden = (StatusCode::FORBIDDEN, "forbidden");
+    for (route, body) in [
+        ("/v1/purchases", &listing),
+        ("/v1/trials", &listing),
+        ("/v1/licenses/activate", &activate),
+    ] {
+        let (status, answer) = api.json(Method::POST, route, &ci, body).await;
+        assert_eq!((status, code(&answer)), forbidden, "{route}");
+    }
+    let (status, answer) = (api.call(Method::GET, "/v1/licenses", Some(&ci), Body::empty())).await;
+    assert_eq!((status, code(&answer)), forbidden);
+    let path = format!("/v1/licenses/{id}/devices/{}", device(1));
+    let (status, answer) = (api.call(Method::DELETE, &path, Some(&ci), Body::empty())).await;
+    assert_eq!((status, code(&answer)), forbidden);
 }

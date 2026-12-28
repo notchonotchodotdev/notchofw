@@ -168,6 +168,16 @@ impl From<PortError> for Error {
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Only a session (a browser's sign-in) buys, tries and manages licenses: an API token, a CI
+/// publish token say, is `Forbidden` (NOT-543).
+fn session(principal: &Principal) -> Result<()> {
+    if principal.is_session() {
+        Ok(())
+    } else {
+        Err(accounts::Error::Forbidden.into())
+    }
+}
+
 fn invalid(field: &'static str, why: &'static str) -> Error {
     accounts::Error::InvalidInput(field, why).into()
 }
@@ -424,6 +434,7 @@ impl Payments {
         ip: &str,
         device: Option<&str>,
     ) -> Result<Checkout> {
+        session(principal)?;
         self.listings.market().count_checkout(principal, ip).await?;
         let device = (device.map(str::parse::<PublicKey>).transpose())
             .map_err(|_| invalid("device", "open this page from notcho's Buy…"))?;
@@ -591,6 +602,7 @@ impl Payments {
 
     /// Starts the trial of listing `id` for the request's account, once.
     pub async fn trial(&self, principal: &Principal, id: &str) -> Result<LicenseView> {
+        session(principal)?;
         let price = self.paid(principal, id).await?;
         let days = price.trial_days.ok_or(Error::NoTrial)?;
         let now = self.now();
@@ -673,6 +685,7 @@ impl Payments {
 
     /// The request's account's licenses, revoked ones too, oldest first: restoring purchases.
     pub async fn licenses(&self, principal: &Principal) -> Result<Vec<LicenseView>> {
+        session(principal)?;
         let held = self.ports.store.licenses_of(&principal.account.id).await?;
         let mut views = Vec::with_capacity(held.len());
         for license in held {
@@ -716,6 +729,7 @@ impl Payments {
     /// Activates the request's account's license on a device key and signs its token. The same
     /// device again gets a fresh token; a license takes [`MAX_DEVICES`].
     pub async fn activate(&self, principal: &Principal, input: &Activation) -> Result<LicenseFile> {
+        session(principal)?;
         let device: PublicKey = (input.device.parse())
             .map_err(|_| invalid("device", "send the device key as ed25519:<base64url>"))?;
         let device = device.to_string();
@@ -742,13 +756,19 @@ impl Payments {
     }
 
     /// Removes `device` from the request's account's license `id`, freeing its slot; rate-limited
-    /// per license, so deactivating doesn't hand out tokens without limit.
+    /// per license, so deactivating doesn't hand out tokens without limit. Only a device activated
+    /// on it counts (NOT-543).
     pub async fn deactivate(&self, principal: &Principal, id: &str, device: &str) -> Result<()> {
+        session(principal)?;
         self.own(principal, id).await?;
-        self.listings.market().count_deactivation(id).await?;
-        if !self.ports.store.deactivate(id, device).await? {
+        let store = &self.ports.store;
+        if !store.devices(id).await?.iter().any(|d| d.key == device) {
             return Err(accounts::Error::NotFound.into());
         }
+        self.listings.market().count_deactivation(id).await?;
+        // Two requests for the same device at once both count and succeed, though one removes
+        // it: the count errs on the safe side.
+        store.deactivate(id, device).await?;
         Ok(())
     }
 

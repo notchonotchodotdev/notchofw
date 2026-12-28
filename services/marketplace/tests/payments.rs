@@ -1092,6 +1092,7 @@ async fn the_owner_cant_buy_or_try_their_own_listing() {
             ..one_time(199)
         })
         .await;
+    let ada = shop.buyer(ada.account.email.as_deref().unwrap()).await;
     assert_eq!(
         shop.payments.checkout(&ada, ID, IP, None).await,
         Err(Error::OwnListing)
@@ -1183,7 +1184,7 @@ async fn the_owner_deactivates_a_device_to_free_its_slot() {
 }
 
 #[tokio::test]
-async fn a_license_deactivates_five_devices_a_month() {
+async fn a_license_deactivates_five_devices_in_any_30_days() {
     let shop = Shop::new();
     shop.priced(&one_time(199)).await;
     let bob = shop.buyer("bob@example.com").await;
@@ -1196,15 +1197,25 @@ async fn a_license_deactivates_five_devices_a_month() {
             payments.deactivate(&bob, &id, &device(n)).await
         }
     };
+    // Only a deactivation that happened counts (NOT-543): a device not activated isn't one.
+    for _ in 0..10 {
+        assert_eq!(
+            shop.payments.deactivate(&bob, &id, &device(9)).await,
+            Err(account(AccountError::NotFound))
+        );
+    }
     for n in 1..=5 {
         assert_eq!(cycle(n).await, Ok(()));
     }
     assert_eq!(cycle(6).await, Err(account(AccountError::RateLimited)));
-    // Still in the 30-day window (they start every 30 days from 1970; START is 24 days in).
-    shop.world.clock.advance(5 * DAY);
+    // The 30 days slide (NOT-543): START is 24 days into a 30-day period from 1970, whose end
+    // starts no fresh count.
+    shop.world.clock.advance(6 * DAY);
     assert_eq!(cycle(7).await, Err(account(AccountError::RateLimited)));
-    shop.world.clock.advance(30 * DAY);
-    assert_eq!(cycle(8).await, Ok(()));
+    shop.world.clock.advance(24 * DAY - 1);
+    assert_eq!(cycle(8).await, Err(account(AccountError::RateLimited)));
+    shop.world.clock.advance(1);
+    assert_eq!(cycle(9).await, Ok(()));
 }
 
 #[tokio::test]
@@ -1257,7 +1268,7 @@ async fn a_failing_database_is_an_internal_error() {
             id: "t".to_owned(),
             account_id: "a".to_owned(),
             hash: String::new(),
-            scopes: vec!["publish:*".to_owned()],
+            scopes: vec!["publish:*".to_owned(), "session".to_owned()],
             label: String::new(),
             created_at: 0,
             expires_at: None,

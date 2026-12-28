@@ -93,6 +93,25 @@ async fn a_malformed_address_counts_against_nothing() {
         .unwrap();
 }
 
+#[tokio::test]
+async fn an_ipv6_client_is_counted_by_its_64() {
+    // NOT-543: one host's /64 holds as many addresses as it likes.
+    let world = World::new();
+    for n in 0..20 {
+        let ip = format!("2001:db8:0:1::{n:x}");
+        let email = format!("user{n}@example.com");
+        world.market.request_sign_in(&email, &ip).await.unwrap();
+    }
+    let elsewhere = |ip: &'static str| world.market.request_sign_in("ada@example.com", ip);
+    assert_eq!(
+        elsewhere("2001:db8:0:1:ffff:ffff:ffff:ffff").await,
+        Err(Error::RateLimited)
+    );
+    elsewhere("2001:db8:0:2::1").await.unwrap();
+    // An IPv4 address is its own.
+    elsewhere("192.0.2.9").await.unwrap();
+}
+
 // Sign-in starts that need no account: device grants and GitHub states.
 
 /// Starts a device grant from `ip`, then drops it, so the fake's few user codes don't run out.

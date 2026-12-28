@@ -81,7 +81,8 @@ pub fn is_token(token: &str) -> bool {
 
 /// `hello` on the handoff channel: the versions a side speaks and its proof that it knows the
 /// token `host.json` names, which never crosses the channel itself: from a guest, a fresh `nonce`
-/// and its proof for it; from the host, its proof for the guest's nonce.
+/// and its proof for it; from the host, its proof for the guest's nonce and a fresh `nonce` of its
+/// own, for the guest's [`DeviceProof`] (NOT-543).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoffHello {
     pub versions: Vec<u32>,
@@ -102,9 +103,18 @@ pub struct GuestApp {
     pub icon: Option<String>,
 }
 
+/// A guest app's device key (ADR 0033 §3) and its signature over the host's hello nonce
+/// (NOT-543): a paid plugin's token, bound to the guest's device, runs on the host only for the
+/// key the guest proves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceProof {
+    pub key: String,
+    pub signature: String,
+}
+
 /// `handoff.register` (guest → host): the guest's `.notchoplugin` in base64, what the user granted
 /// it in the guest, its stored values (§11.5), its app, the guest's runtime, and a paid plugin's
-/// license token (ADR 0033 §4), bound to the guest's device key.
+/// license token (ADR 0033 §4), bound to the guest's device key, which `device` proves.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Register {
@@ -117,6 +127,8 @@ pub struct Register {
     pub abi: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceProof>,
 }
 
 impl Register {

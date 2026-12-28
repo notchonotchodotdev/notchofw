@@ -102,6 +102,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0018_stored_unblocks.sql"),
     ),
     (
+        19,
+        "sliding limits",
+        include_str!("../migrations/0019_sliding_limits.sql"),
+    ),
+    (
         20,
         "dispute outcomes",
         include_str!("../migrations/0020_dispute_outcomes.sql"),
