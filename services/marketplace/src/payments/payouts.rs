@@ -110,7 +110,10 @@ pub fn statements(entries: &[LedgerEntry], schedule: &[VendorPayout], now: i64) 
     let mut made = Vec::new();
     let mut carried = 0;
     let mut start = month_start(first);
-    while start <= now {
+    // A month count, not `while start <= now`, so a wrong `next_month` can't loop forever.
+    let (first_year, first_month, _) = civil(first.div_euclid(DAY));
+    let (now_year, now_month, _) = civil(now.div_euclid(DAY));
+    for _ in 0..=(now_year - first_year) * 12 + now_month - first_month {
         let end = next_month(start);
         let earned = (entries.iter())
             .filter(|e| (start..end).contains(&e.at))
