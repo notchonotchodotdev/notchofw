@@ -341,6 +341,25 @@ fn a_tab_that_vanishes_is_let_go() {
 }
 
 #[test]
+fn a_tab_whose_connection_is_reset_is_let_go() {
+    let running = start();
+    let mut tab = open(&running.server);
+    greet(&mut tab);
+    // Closing with no linger resets the connection, so the server's read fails rather than
+    // ending.
+    if let MaybeTlsStream::Plain(stream) = tab.get_ref() {
+        socket2::SockRef::from(stream)
+            .set_linger(Some(Duration::ZERO))
+            .unwrap();
+    }
+    drop(tab);
+    let mut next = open(&running.server);
+    greet(&mut next);
+    running.server.link().render(render(1));
+    assert_eq!(next_json(&mut next)["payload"]["seq"], 1);
+}
+
+#[test]
 fn a_tab_that_closes_is_let_go() {
     let running = start();
     let mut tab = open(&running.server);

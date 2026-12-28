@@ -55,5 +55,8 @@ async fn a_folder_that_cannot_be_written_fails() {
     std::fs::write(&root, b"not a folder").unwrap();
     let blobs = FsBlobs::new(root);
     assert!(blobs.put("quarantine/abc", b"x").await.is_err());
-    assert!(blobs.get("quarantine/abc").await.is_err());
+    // Windows reads a path through a file as not found, so only Unix fails the read.
+    if cfg!(unix) {
+        assert!(blobs.get("quarantine/abc").await.is_err());
+    }
 }

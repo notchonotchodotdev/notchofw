@@ -1,4 +1,4 @@
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { type Answer, call, refusal, storedToken, waits } from "./market.ts";
@@ -69,7 +69,7 @@ export function publishCommand(ports: Ports): Command {
           ports.err("Run notcho publish --help for its usage.");
           return EXIT.usage;
         }
-        builds.push({ os, path: resolve(ports.cwd, file) });
+        builds.push({ os, path: isAbsolute(file) ? file : join(ports.cwd, file) });
       }
       const native = nativeNotcho(ports);
       if ("error" in native) return fail(native.error);
