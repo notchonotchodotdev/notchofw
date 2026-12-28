@@ -356,6 +356,20 @@ describe("node ports", () => {
     expect(await ports.request(url, { method: "POST", headers: {} })).toBeUndefined();
   });
 
+  it("downloads a URL's bytes as they are, or none when nothing answers", async () => {
+    const server = createHttpServer((request, response) => {
+      response.writeHead(request.url === "/p/a.notchoplugin" ? 200 : 404).end(Buffer.from([0xff, 0, 0x80]));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const ports = createNodePorts("1.0.0");
+    const base = `http://127.0.0.1:${port}`;
+    expect(await ports.download(`${base}/p/a.notchoplugin`)).toEqual({ status: 200, bytes: new Uint8Array([0xff, 0, 0x80]) });
+    expect((await ports.download(`${base}/missing`))?.status).toBe(404);
+    await new Promise((resolve) => server.close(resolve));
+    expect(await ports.download(`${base}/p/a.notchoplugin`)).toBeUndefined();
+  });
+
   it("gives an API call 30 s and an upload a second more for each 64 KB it sends", () => {
     expect(requestTimeout(undefined)).toBe(30_000);
     expect(requestTimeout("a".repeat(1_000_000))).toBe(30_000);

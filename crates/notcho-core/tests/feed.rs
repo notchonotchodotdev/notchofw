@@ -5,7 +5,7 @@ use std::io::{Cursor, Write};
 use std::time::{Duration, SystemTime};
 
 use notcho_core::feed::{
-    FEED_LIMIT, FeedError, FeedFile, Release, check_download, newest, sign_feed,
+    FEED_LIMIT, FeedError, FeedFile, Release, Source, check_download, newest, sign_feed,
 };
 use notcho_core::package::PackageError;
 use notcho_core::signature::{
@@ -344,42 +344,47 @@ fn for_bytes(version: &str, bytes: &[u8]) -> Release {
 fn a_download_must_be_the_size_hash_plugin_and_version_its_feed_gives() {
     let bytes = zip(FOCUS, "1.1.0");
     let release = for_bytes("1.1.0", &bytes);
-    assert_eq!(check_download(&release, FOCUS, &bytes), Ok(()));
+    for from in [Source::Feed, Source::Store] {
+        assert_eq!(check_download(&release, FOCUS, &bytes, from), Ok(()));
 
-    let mut longer = bytes.clone();
-    longer.push(0);
-    assert_eq!(
-        check_download(&release, FOCUS, &longer),
-        Err(FeedError::WrongSize {
-            expected: bytes.len() as u64,
-            got: longer.len() as u64
-        })
-    );
-    let mut flipped = bytes.clone();
-    flipped[0] ^= 1;
-    assert_eq!(
-        check_download(&release, FOCUS, &flipped),
-        Err(FeedError::WrongHash)
-    );
-    assert_eq!(
-        check_download(&release, "com.example.other", &bytes),
-        Err(FeedError::OtherPackage {
-            id: FOCUS.into(),
-            version: "1.1.0".into()
-        })
-    );
-    assert_eq!(
-        check_download(&for_bytes("1.2.0", &bytes), FOCUS, &bytes),
-        Err(FeedError::OtherPackage {
-            id: FOCUS.into(),
-            version: "1.1.0".into()
-        })
-    );
-    let junk = b"not a zip".to_vec();
-    assert!(matches!(
-        check_download(&for_bytes("1.1.0", &junk), FOCUS, &junk),
-        Err(FeedError::Package(_))
-    ));
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(
+            check_download(&release, FOCUS, &longer, from),
+            Err(FeedError::WrongSize {
+                expected: bytes.len() as u64,
+                got: longer.len() as u64,
+                from
+            })
+        );
+        let mut flipped = bytes.clone();
+        flipped[0] ^= 1;
+        assert_eq!(
+            check_download(&release, FOCUS, &flipped, from),
+            Err(FeedError::WrongHash(from))
+        );
+        assert_eq!(
+            check_download(&release, "com.example.other", &bytes, from),
+            Err(FeedError::OtherPackage {
+                id: FOCUS.into(),
+                version: "1.1.0".into(),
+                from
+            })
+        );
+        assert_eq!(
+            check_download(&for_bytes("1.2.0", &bytes), FOCUS, &bytes, from),
+            Err(FeedError::OtherPackage {
+                id: FOCUS.into(),
+                version: "1.1.0".into(),
+                from
+            })
+        );
+        let junk = b"not a zip".to_vec();
+        assert!(matches!(
+            check_download(&for_bytes("1.1.0", &junk), FOCUS, &junk, from),
+            Err(FeedError::Package(_))
+        ));
+    }
 }
 
 #[test]
@@ -421,12 +426,25 @@ fn each_refusal_says_what_went_wrong() {
             FeedError::WrongSize {
                 expected: 10,
                 got: 11,
+                from: Source::Feed,
             },
             "the update is 11 bytes, but its feed says 10",
         ),
         (
-            FeedError::WrongHash,
+            FeedError::WrongSize {
+                expected: 10,
+                got: 11,
+                from: Source::Store,
+            },
+            "the download is 11 bytes, but the store says 10",
+        ),
+        (
+            FeedError::WrongHash(Source::Feed),
             "the update's SHA-256 isn't the one its feed gives",
+        ),
+        (
+            FeedError::WrongHash(Source::Store),
+            "the download's SHA-256 isn't the one the store gives",
         ),
         (
             FeedError::Package(PackageError::Missing("index.js")),
@@ -436,8 +454,17 @@ fn each_refusal_says_what_went_wrong() {
             FeedError::OtherPackage {
                 id: "a.b.c".into(),
                 version: "2.0.0".into(),
+                from: Source::Feed,
             },
             "the update is a.b.c 2.0.0, not the version its feed gives",
+        ),
+        (
+            FeedError::OtherPackage {
+                id: "a.b.c".into(),
+                version: "2.0.0".into(),
+                from: Source::Store,
+            },
+            "the download is a.b.c 2.0.0, not the version the store gives",
         ),
     ];
     for (error, text) in cases {

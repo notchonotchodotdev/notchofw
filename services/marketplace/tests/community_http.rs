@@ -187,7 +187,10 @@ async fn reports_go_to_the_moderation_queue_and_are_decided_once() {
             Body::empty(),
         )
         .await;
-    assert_eq!((status, body), (StatusCode::OK, json!({ "takedowns": [] })));
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({ "takedowns": [], "blocks": [] }))
+    );
 }
 
 #[tokio::test]

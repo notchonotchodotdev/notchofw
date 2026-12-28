@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EXIT } from "../src/cli.ts";
 import type { HttpResponse } from "../src/ports.ts";
 import { publishCommand } from "../src/publish.ts";
-import { fakePorts, type HttpCall, type Run } from "./fakes.ts";
+import { fakePorts, type HttpCall, type Run, TEMP } from "./fakes.ts";
 
 const cwd = join("/", "Users", "me", "my plugin");
 const NATIVE = join("/", "nm", "cli-darwin-arm64");
@@ -28,9 +29,11 @@ function world({
   files = {} as Record<string, string | Uint8Array>,
   answers = [] as (HttpResponse | undefined)[],
   run = signedIn as (call: Run) => { code?: number; stdout?: string; stderr?: string },
+  download = undefined as ((url: string) => { status: number; bytes: Uint8Array } | undefined) | undefined,
 } = {}) {
   const queue = [...answers];
   return fakePorts({
+    ...(download && { download }),
     cwd,
     env: { NOTCHO_MARKET_URL: API },
     packages: { "@notcho/cli-darwin-arm64": NATIVE },
@@ -65,6 +68,39 @@ async function publish(fake: World, flags: string[] = [], operands: string[] = [
 const auth = { "user-agent": UA, accept: "application/json", authorization: "Bearer nmk_tok" };
 const upload = (call: HttpCall | undefined) => ({ url: call?.url, method: call?.method, type: call?.headers["content-type"] });
 
+const HEX = "ab".repeat(32);
+const URL = `https://cdn.example/p/${ID}/1.0.0/${HEX}.notchoplugin`;
+const SIGNED = new Uint8Array([0x50, 0x4b, 3, 4, 9]);
+const SHA = `sha256:${createHash("sha256").update(SIGNED).digest("hex")}`;
+const PUBLISHED = json(200, { state: "published", url: URL, sha256: SHA, size: SIGNED.length });
+const DIR = join(TEMP, "notcho-publish-1");
+const FEED = join(DIR, "feed.json");
+const FEED_BYTES = new TextEncoder().encode('{"v":1}');
+const NO_CONTENT: HttpResponse = { status: 204, body: "" };
+const feedPath = `${API}/v1/listings/${ID}/feed`;
+
+/** A world whose review publishes the version, and whose native `feed` writes the feed unless `refuse` says why not. */
+function published({
+  answers = [PENDING, PUBLISHED, NO_CONTENT],
+  bytes = SIGNED,
+  refuse = undefined as string | undefined,
+  status = 200,
+} = {}) {
+  const fake: World = world({
+    answers,
+    download: () => ({ status, bytes }),
+    run: (call) => {
+      if (call.args[0] !== "feed") return signedIn(call);
+      if (refuse !== undefined) return { code: 1, stderr: refuse };
+      // As the native notcho, which reads the package it signs a feed for.
+      if (fake.files.get(call.args[3] as string) !== bytes) return { code: 1, stderr: "notcho: no package to sign\n" };
+      fake.files.set(FEED, FEED_BYTES);
+      return { stdout: "wrote it\n" };
+    },
+  });
+  return fake;
+}
+
 describe("notcho publish", () => {
   it("is described for --help", () => {
     const command = publishCommand(world().ports);
@@ -73,7 +109,8 @@ describe("notcho publish", () => {
     expect(command.anywhere).toBeUndefined();
     expect(command.flags).toEqual({
       "--listing": "first create the listing, or replace its metadata, from notcho.json and package.json's marketplace section",
-      "--wait": "wait until review is over and show the version's final state",
+      "--wait":
+        "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
     });
     expect(command.operands).toEqual({
       usage: "[<os>=<file>...]",
@@ -95,6 +132,7 @@ describe("notcho publish", () => {
     ]);
     expect(fake.out).toEqual([`uploaded ${ID} 1.0.0: pending`]);
     expect(fake.err).toEqual([]);
+    expect(fake.downloads).toEqual([]);
   });
 
   it("creates or updates the listing first with --listing, from notcho.json", async () => {
@@ -282,17 +320,19 @@ describe("notcho publish", () => {
     const version = `${API}/v1/listings/${ID}/versions/1.0.0`;
 
     it("polls the version every 30 seconds until it leaves review", async () => {
-      const fake = world({
-        answers: [PENDING, json(200, { state: "pending" }), json(200, { state: "published" })],
-      });
+      const fake = published({ answers: [PENDING, json(200, { state: "pending" }), PUBLISHED, NO_CONTENT] });
       const { code, waits } = await publish(fake, ["--wait"]);
       expect(code).toBe(EXIT.ok);
       expect(waits).toEqual([30_000, 30_000]);
-      expect(fake.requests.slice(1)).toEqual([
+      expect(fake.requests.slice(1, 3)).toEqual([
         { url: version, method: "GET", headers: auth },
         { url: version, method: "GET", headers: auth },
       ]);
-      expect(fake.out).toEqual([`uploaded ${ID} 1.0.0: pending`, "Waiting for review (Ctrl-C to stop)…", `${ID} 1.0.0: published`]);
+      expect(fake.out.slice(0, 3)).toEqual([
+        `uploaded ${ID} 1.0.0: pending`,
+        "Waiting for review (Ctrl-C to stop)…",
+        `${ID} 1.0.0: published`,
+      ]);
     });
 
     it("fails when review ends in another state", async () => {
@@ -302,21 +342,19 @@ describe("notcho publish", () => {
     });
 
     it("doesn't wait for a version already out of review", async () => {
-      const fake = world({ answers: [json(201, { state: "published" })] });
+      const fake = published({ answers: [json(201, { state: "published", url: URL, sha256: SHA }), NO_CONTENT] });
       const { code, waits } = await publish(fake, ["--wait"]);
       expect(code).toBe(EXIT.ok);
       expect(waits).toEqual([]);
-      expect(fake.requests).toHaveLength(1);
-      expect(fake.out).toEqual([`uploaded ${ID} 1.0.0: published`]);
+      expect(fake.requests.map((call) => call.method)).toEqual(["POST", "PUT"]);
+      expect(fake.out[0]).toBe(`uploaded ${ID} 1.0.0: published`);
     });
 
     it("waits after the builds are uploaded", async () => {
-      const fake = world({
-        files: { [DMG]: new Uint8Array([1]) },
-        answers: [PENDING, json(201, { state: "pending" }), json(200, { state: "published" })],
-      });
+      const fake = published({ answers: [PENDING, json(201, { state: "pending" }), PUBLISHED, NO_CONTENT] });
+      fake.files.set(DMG, new Uint8Array([1]));
       expect((await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.ok);
-      expect(fake.requests.map((call) => call.method)).toEqual(["POST", "PUT", "GET"]);
+      expect(fake.requests.map((call) => call.method)).toEqual(["POST", "PUT", "GET", "PUT"]);
     });
 
     it("stops when a poll fails", async () => {
@@ -336,6 +374,97 @@ describe("notcho publish", () => {
       expect(fake.timers.size).toBe(0);
       expect(fake.requests).toHaveLength(1);
       expect(fake.err).toEqual([`notcho publish: stopped waiting; ${ID} 1.0.0 is still in review`]);
+    });
+  });
+
+  describe("--wait's update feed (ADR 0032 §4 step 5)", () => {
+    it("downloads the countersigned package, re-signs the feed for it and uploads it", async () => {
+      const fake = published();
+      expect((await publish(fake, ["--wait"])).code).toBe(EXIT.ok);
+      expect(fake.downloads).toEqual([URL]);
+      expect(fake.runs.at(-1)).toEqual({
+        command: NOTCHO,
+        args: ["feed", FEED, `https://cdn.example/p/${ID}/1.0.0/`, join(DIR, `${HEX}.notchoplugin`)],
+        cwd,
+      });
+      expect(fake.requests.at(-1)).toEqual({
+        url: feedPath,
+        method: "PUT",
+        headers: { ...auth, "content-type": "application/json" },
+        body: FEED_BYTES,
+      });
+      expect(fake.out.at(-1)).toBe(`uploaded the update feed of ${ID} 1.0.0, re-signed for the countersigned package`);
+      expect(fake.err).toEqual([]);
+      expect(fake.removed).toEqual([DIR]);
+    });
+
+    it("leaves the feed alone without --wait, or when review didn't publish the version", async () => {
+      const unwaited = published({ answers: [json(201, { state: "published", url: URL, sha256: SHA })] });
+      expect((await publish(unwaited)).code).toBe(EXIT.ok);
+      const rejected = published({ answers: [PENDING, json(200, { state: "rejected" })] });
+      expect((await publish(rejected, ["--wait"])).code).toBe(EXIT.failure);
+      for (const fake of [unwaited, rejected]) {
+        expect(fake.downloads).toEqual([]);
+        expect(fake.runs).toHaveLength(1);
+        expect(fake.temps).toEqual([]);
+      }
+      expect(rejected.err).toEqual([]);
+    });
+
+    it("fails when the published version has no download URL, or one with no file name", async () => {
+      for (const url of [undefined, 7, "https://cdn.example/p/", "https://cdn.example/p/..", "https://cdn.example/p/a\\..\\b", [URL]]) {
+        const fake = published({ answers: [PENDING, json(200, { state: "published", url, sha256: SHA })] });
+        expect((await publish(fake, ["--wait"])).code).toBe(EXIT.failure);
+        expect(fake.err).toEqual([`notcho publish: the marketplace gave no package URL for ${ID} 1.0.0`]);
+        expect(fake.downloads).toEqual([]);
+      }
+    });
+
+    it("fails when the download fails", async () => {
+      const offline = world({ answers: [PENDING, PUBLISHED] });
+      expect((await publish(offline, ["--wait"])).code).toBe(EXIT.failure);
+      expect(offline.err).toEqual([`notcho publish: couldn't download ${URL}`]);
+      const missing = published({ status: 404 });
+      expect((await publish(missing, ["--wait"])).code).toBe(EXIT.failure);
+      expect(missing.err).toEqual([`notcho publish: ${URL} answered HTTP 404`]);
+      for (const fake of [offline, missing]) {
+        expect(fake.runs).toHaveLength(1);
+        expect(fake.requests).toHaveLength(2);
+      }
+    });
+
+    it("refuses a download that isn't the package the marketplace published", async () => {
+      const tampered = SIGNED.map((byte, at) => (at === 4 ? byte ^ 1 : byte));
+      for (const answer of [PUBLISHED, json(200, { state: "published", url: URL })]) {
+        const fake = published({ answers: [PENDING, answer], bytes: tampered });
+        expect((await publish(fake, ["--wait"])).code).toBe(EXIT.failure);
+        expect(fake.err).toEqual([`notcho publish: ${URL} isn't the package the marketplace published: its SHA-256 differs`]);
+        expect(fake.runs).toHaveLength(1);
+        expect(fake.temps).toEqual([]);
+      }
+    });
+
+    it("fails, uploading nothing, when the native notcho won't sign a feed for the package", async () => {
+      const fake = published({ refuse: "notcho: the package isn't signed by your key (ab:cd): pack it with the key first\n" });
+      expect((await publish(fake, ["--wait"])).code).toBe(EXIT.failure);
+      expect(fake.err).toEqual(["notcho publish: the package isn't signed by your key (ab:cd): pack it with the key first"]);
+      expect(fake.requests).toHaveLength(2);
+      expect(fake.removed).toEqual([DIR]);
+      const silent = published({ refuse: "" });
+      expect((await publish(silent, ["--wait"])).code).toBe(EXIT.failure);
+      expect(silent.err).toEqual([`notcho publish: the update feed of ${ID} 1.0.0 couldn't be signed`]);
+    });
+
+    it("fails when the marketplace refuses the feed, or can't be reached", async () => {
+      const refused = published({
+        answers: [PENDING, PUBLISHED, json(422, { error: { code: "invalid_feed", message: "the feed isn't signed by a linked key" } })],
+      });
+      expect((await publish(refused, ["--wait"])).code).toBe(EXIT.failure);
+      expect(refused.err).toEqual(["notcho publish: the feed isn't signed by a linked key (invalid_feed)"]);
+      expect(refused.removed).toEqual([DIR]);
+      const offline = published({ answers: [PENDING, PUBLISHED] });
+      expect((await publish(offline, ["--wait"])).code).toBe(EXIT.failure);
+      expect(offline.err).toEqual([`notcho publish: couldn't reach ${API}`]);
     });
   });
 });

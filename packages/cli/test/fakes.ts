@@ -101,6 +101,8 @@ export function fakePorts(
     tty?: boolean;
     /** The answer to an HTTP request; the default is none, as when offline. */
     request?: (call: HttpCall) => HttpResponse | undefined;
+    /** The answer to a download of `url`; the default is none, as when offline. */
+    download?: (url: string) => { status: number; bytes: Uint8Array } | undefined;
   } = {},
 ) {
   const execs: Run[] = [];
@@ -118,6 +120,7 @@ export function fakePorts(
   const err: string[] = [];
   const runs: Run[] = [];
   const requests: HttpCall[] = [];
+  const downloads: string[] = [];
   const temps: string[] = [];
   const removed: string[] = [];
   /** The symlinks made, as `[target, path]`. */
@@ -187,6 +190,10 @@ export function fakePorts(
       requests.push(call);
       return init.request?.(call);
     },
+    async download(url) {
+      downloads.push(url);
+      return init.download?.(url);
+    },
     async connect(url) {
       if (init.connect?.(url) === false) return undefined;
       const socket = new FakeSocket(url);
@@ -234,6 +241,7 @@ export function fakePorts(
     err,
     runs,
     requests,
+    downloads,
     execs,
     processes,
     sockets,

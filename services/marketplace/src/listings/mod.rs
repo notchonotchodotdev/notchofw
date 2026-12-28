@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::accounts::{self, Marketplace, Principal};
+use crate::community::CommunityStore;
 use crate::ports::{Blobs, Clock, PortError, Scanner, Signer};
 use crate::store::StoreError;
 
@@ -407,7 +408,8 @@ fn invalid(field: &'static str, why: &'static str) -> Error {
 
 /// The ports the listing rules use.
 pub struct ListingPorts {
-    pub store: Arc<dyn ListingStore>,
+    /// The community's store, for what the catalog shows of ratings and takedowns.
+    pub store: Arc<dyn CommunityStore>,
     pub blobs: Arc<dyn Blobs>,
     pub scanner: Arc<dyn Scanner>,
     pub clock: Arc<dyn Clock>,

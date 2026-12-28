@@ -22,7 +22,7 @@ use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 
 use crate::catalog::{Block, RevocationList};
-use crate::feed::{FeedFile, Release, check_download, newest};
+use crate::feed::{FeedFile, Release, Source, check_download, newest};
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
     Code, InstallError, Installed, Installer, MemoryPluginFiles, PluginFiles, Uninstall,
@@ -898,7 +898,7 @@ impl Manager {
         let installed = arrived
             .and_then(|arrived| {
                 let (Arrived::Feed(bytes) | Arrived::Package(_, bytes)) = arrived;
-                check_download(release, plugin, &bytes)?;
+                check_download(release, plugin, &bytes, Source::Store)?;
                 Ok(bytes)
             })
             .map_err(|e| e.message())
@@ -1038,7 +1038,7 @@ impl Manager {
                 Ok(None)
             }
             Arrived::Package(release, bytes) => {
-                check_download(&release, plugin, &bytes)?;
+                check_download(&release, plugin, &bytes, Source::Feed)?;
                 let version =
                     Version::parse(&release.version).expect("a verified feed's versions parse");
                 Ok(Some((version, bytes)))

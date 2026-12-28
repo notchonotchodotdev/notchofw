@@ -12,12 +12,12 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use notcho_core::catalog::{self, Block, CatalogFile, Listing};
+use notcho_core::catalog::{self, Block, CatalogFile};
 use notcho_core::signature::{self, Countersignature, DeveloperKey, SignatureFile};
 
 use crate::ports::{
-    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random, Signer,
-    Verdict,
+    Blobs, BoxFuture, CatalogListing, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError,
+    Random, Signer, Verdict,
 };
 
 /// Sent with every request (ADR 0032 §7 names clients `notcho/<version>`).
@@ -376,10 +376,20 @@ impl Signer for KeySigner {
 
     fn catalog<'a>(
         &'a self,
-        listings: &'a [Listing],
+        listings: &'a [CatalogListing],
         expires: u64,
     ) -> BoxFuture<'a, Result<CatalogFile, PortError>> {
-        let signed = catalog::sign_catalog(listings, expires, &self.0);
+        // shortcut: `catalog::sign_catalog` signs only `catalog::Listing`s, so its prefix and
+        // envelope are repeated here (hosts' `CatalogFile::verify` checks them in the tests); let
+        // it sign any listing JSON when notcho-core next changes.
+        let catalog = serde_json::json!({ "expires": expires, "listings": listings });
+        let statement = format!("notcho-catalog-v1\n{}", signature::canonical(&catalog));
+        let signed = CatalogFile {
+            v: 1,
+            signature: self.0.sign_raw(statement.as_bytes()),
+            catalog,
+            key: self.0.public().to_string(),
+        };
         Box::pin(std::future::ready(Ok(signed)))
     }
 

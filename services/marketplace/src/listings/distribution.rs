@@ -13,6 +13,8 @@ use notcho_protocol::manifest::{Manifest, Version, is_semver_range};
 
 use super::store::VersionBlock;
 use super::*;
+use crate::community;
+use crate::ports::CatalogListing;
 
 /// How long a signed catalog is trusted (ADR 0031's amendment: a week, re-signed daily).
 pub const CATALOG_DAYS: u64 = 7;
@@ -29,9 +31,10 @@ pub struct BlockInput {
 }
 
 impl Listings {
-    /// The catalog: each plugin listing's newest published version that no block takes, signed by
-    /// the marketplace key and expiring [`CATALOG_DAYS`] days from now. Listings of standalone apps
-    /// only aren't in it: the in-app store installs plugins.
+    /// The catalog: each plugin listing's newest published version that no block takes, with what
+    /// the in-app store shows of the listing ([`CatalogListing`]), signed by the marketplace key and
+    /// expiring [`CATALOG_DAYS`] days from now. Listings of standalone apps only, and delisted ones,
+    /// aren't in it: the in-app store installs plugins.
     // shortcut: signed on each request, with one query per listing; the CDN caches it, but build it
     // in the worker once there are many listings.
     pub async fn catalog(&self) -> Result<CatalogFile> {
@@ -54,16 +57,31 @@ impl Listings {
                         .any(|b| b.block.covers(&v.listing_id, &v.version))
                 })
                 .filter_map(|v| self.entry(v))
-                .max_by(|(a, _), (b, _)| a.cmp(b));
-            entries.extend(newest.map(|(_, entry)| entry));
+                .max_by(|(a, ..), (b, ..)| a.cmp(b));
+            let Some((_, entry, permissions)) = newest else {
+                continue;
+            };
+            let account = self.ports.store.account(&listing.account_id).await?;
+            let account = account.unwrap_or_default();
+            let (count, sum) = self.ports.store.rating_totals(&listing.id).await?;
+            entries.push(CatalogListing {
+                listing: entry,
+                name: listing.name,
+                summary: listing.summary,
+                category: listing.categories.into_iter().next(),
+                domain: account.domain.filter(|_| account.domain_verified),
+                rating: community::average(count, sum),
+                permissions,
+            });
         }
         let now = u64::try_from(self.ports.clock.now()).unwrap_or_default();
         let expires = now + CATALOG_DAYS * DAY;
         Ok(self.ports.signer.catalog(&entries, expires).await?)
     }
 
-    /// A published version as a catalog entry, with its version to compare by.
-    fn entry(&self, version: &ListingVersion) -> Option<(Version, catalog::Listing)> {
+    /// A published version as a catalog entry, with its version to compare by and its manifest's
+    /// permissions.
+    fn entry(&self, version: &ListingVersion) -> Option<(Version, catalog::Listing, Vec<String>)> {
         let (manifest, _) = Manifest::parse(&version.manifest).ok()?;
         let developer: PublicKey = version.developer.parse().ok()?;
         let release = Release {
@@ -78,7 +96,9 @@ impl Listings {
             developer: developer.fingerprint(),
             release,
         };
-        Some((manifest.version().clone(), entry))
+        let permissions = manifest.permissions().iter();
+        let permissions = permissions.map(|p| p.as_str().to_owned()).collect();
+        Some((manifest.version().clone(), entry, permissions))
     }
 
     /// The revocation list: the version blocks, oldest first. Key and license revocations come
@@ -151,13 +171,17 @@ impl Listings {
         Ok(())
     }
 
-    /// Listing `id`'s update feed, as its developer sent it.
+    /// Listing `id`'s update feed, as its developer sent it; none once delisted.
     pub async fn feed(&self, id: &str) -> Result<String> {
+        if community::delisted(self.ports.store.as_ref(), id).await? {
+            return Err(accounts::Error::NotFound.into());
+        }
         let feed = self.ports.store.feed(id).await?;
         Ok(feed.ok_or(accounts::Error::NotFound)?)
     }
 
-    /// A published file, by its path (`p/…` or `a/…`, ADR 0032 §3).
+    /// A published file, by its path (`p/<id>/…` or `a/<id>/…`, ADR 0032 §3); none once its
+    /// listing is delisted.
     // shortcut: the service serves these from the blob store until R2's CDN serves the paths.
     pub async fn download(&self, path: &str) -> Result<Vec<u8>> {
         let segment = |s: &str| {
@@ -167,9 +191,14 @@ impl Listings {
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
         };
-        let public =
-            matches!(path.split_once('/'), Some(("p" | "a", rest)) if rest.split('/').all(segment));
-        if !public {
+        let listing = match path.split_once('/') {
+            Some(("p" | "a", rest)) if rest.split('/').all(segment) => rest.split('/').next(),
+            _ => None,
+        };
+        let Some(listing) = listing else {
+            return Err(accounts::Error::NotFound.into());
+        };
+        if community::delisted(self.ports.store.as_ref(), listing).await? {
             return Err(accounts::Error::NotFound.into());
         }
         let found = self.ports.blobs.get(path).await?;

@@ -179,24 +179,47 @@ pub fn newest<'a>(releases: &'a [Release], installed: &Version, host: &str) -> O
         .map(|(_, release)| release)
 }
 
-/// Checks a downloaded package against the `release` of `plugin` it was fetched for: its size,
-/// its hash, and its manifest's `id` and `version`.
-pub fn check_download(release: &Release, plugin: &str, bytes: &[u8]) -> Result<(), FeedError> {
+/// Where a [`Release`] came from: a plugin's feed, or the marketplace's store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Feed,
+    Store,
+}
+
+impl Source {
+    /// Its name in messages, which word each refusal for it.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Feed => "feed",
+            Self::Store => "store",
+        }
+    }
+}
+
+/// Checks a downloaded package against the `release` of `plugin` it was fetched for, `from` a
+/// feed or the store: its size, its hash, and its manifest's `id` and `version`.
+pub fn check_download(
+    release: &Release,
+    plugin: &str,
+    bytes: &[u8],
+    from: Source,
+) -> Result<(), FeedError> {
     if bytes.len() as u64 != release.size {
         return Err(FeedError::WrongSize {
             expected: release.size,
             got: bytes.len() as u64,
+            from,
         });
     }
     if signature::hash(bytes) != release.sha256 {
-        return Err(FeedError::WrongHash);
+        return Err(FeedError::WrongHash(from));
     }
     let package = read_package_file(&mut &*bytes).map_err(FeedError::Package)?;
     let manifest: Value = serde_json::from_str(&package.manifest).unwrap_or(Value::Null);
     let field = |name| manifest[name].as_str().unwrap_or_default().to_owned();
     let (id, version) = (field("id"), field("version"));
     if id != plugin || version != release.version {
-        return Err(FeedError::OtherPackage { id, version });
+        return Err(FeedError::OtherPackage { id, version, from });
     }
     Ok(())
 }
@@ -238,13 +261,15 @@ pub enum FeedError {
     WrongSize {
         expected: u64,
         got: u64,
+        from: Source,
     },
-    WrongHash,
+    WrongHash(Source),
     Package(PackageError),
     /// The package downloaded is this plugin and version.
     OtherPackage {
         id: String,
         version: String,
+        from: Source,
     },
 }
 
@@ -263,14 +288,20 @@ impl FeedError {
             Self::BadSignature => Message::new("feed-bad-signature"),
             Self::Untrusted(e) => Message::new("feed-untrusted").arg("error", e.message()),
             Self::Expired(at) => Message::new("feed-expired").arg("expires", at.to_string()),
-            Self::WrongSize { expected, got } => Message::new("feed-wrong-size")
+            Self::WrongSize {
+                expected,
+                got,
+                from,
+            } => Message::new("feed-wrong-size")
                 .arg("expected", *expected)
-                .arg("got", *got),
-            Self::WrongHash => Message::new("feed-wrong-hash"),
+                .arg("got", *got)
+                .arg("source", from.name()),
+            Self::WrongHash(from) => Message::new("feed-wrong-hash").arg("source", from.name()),
             Self::Package(e) => Message::new("feed-package").arg("error", e.message()),
-            Self::OtherPackage { id, version } => Message::new("feed-other-package")
+            Self::OtherPackage { id, version, from } => Message::new("feed-other-package")
                 .arg("id", id.as_str())
-                .arg("version", version.as_str()),
+                .arg("version", version.as_str())
+                .arg("source", from.name()),
         }
     }
 }

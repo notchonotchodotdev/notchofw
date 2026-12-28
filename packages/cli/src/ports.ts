@@ -77,6 +77,8 @@ export interface Ports {
     url: string,
     init: { method: string; headers: Record<string, string>; body?: string | Uint8Array | undefined },
   ): Promise<HttpResponse | undefined>;
+  /** GETs `url` and reads its whole body as bytes; undefined when no answer came (offline, refused, or nothing within the time a package takes). */
+  download(url: string): Promise<{ status: number; bytes: Uint8Array } | undefined>;
   /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */
   after(ms: number, fire: () => void): () => void;
   /** Reads the lib files (`lib.es5.d.ts`, …) of the TypeScript installed for `project`; undefined when there is none. */

@@ -14,8 +14,9 @@ use notcho_core::catalog::{CatalogFile, RevocationList};
 use notcho_core::feed::{Release, sign_feed};
 use notcho_core::package::read_package_file_and_signature;
 use notcho_core::signature::{self, SignatureFile, hash, rotate};
+use notcho_core::store::Shelf;
 use notcho_marketplace::accounts::{self, Principal};
-use notcho_marketplace::community::{Action, TakedownInput};
+use notcho_marketplace::community::{Action, Rating, TakedownInput};
 use notcho_marketplace::listings::{
     BlockInput, CATALOG_DAYS, Decision, Error, Kind, ListingInput, SIGNER_ACTOR, State, VersionView,
 };
@@ -301,6 +302,7 @@ async fn a_database_that_is_down_fails_the_run() {
     assert!(world.listings.catalog().await.is_err());
     assert!(world.listings.revocations().await.is_err());
     assert!(world.listings.feed(ID).await.is_err());
+    assert!(world.listings.download("p/x").await.is_err());
 }
 
 #[tokio::test]
@@ -522,6 +524,108 @@ async fn a_delisted_listing_leaves_the_catalog() {
     let file = world.listings.catalog().await.unwrap();
     let catalog = file.verify(&marketplaces(&world), now(&world)).unwrap();
     assert!(catalog.listings.is_empty());
+}
+
+/// `account`'s rating of `ID`, hidden when `hidden`.
+fn rating(account: &str, stars: i32, hidden: bool) -> Rating {
+    Rating {
+        id: format!("r-{account}"),
+        listing_id: ID.to_owned(),
+        account_id: account.to_owned(),
+        stars,
+        text: String::new(),
+        reply: None,
+        replied_at: None,
+        hidden_at: hidden.then_some(1),
+        created_at: 1,
+        updated_at: 1,
+    }
+}
+
+#[tokio::test]
+async fn the_catalog_carries_what_the_in_app_store_shows() {
+    let (world, ada, rex) = listed().await;
+    let mut details = input(Kind::Both);
+    details.categories = vec!["productivity".to_owned(), "focus".to_owned()];
+    world
+        .listings
+        .put_listing(&ada, ID, &details)
+        .await
+        .unwrap();
+    world.verify_domain(&ada.account.id, "example.com").await;
+    let mut asks = manifest(ID, "1.0.0");
+    asks["permissions"] = serde_json::json!(["storage", "openUrl"]);
+    approved(&world, &ada, &rex, &signed_with(&asks, &key(1), vec![])).await;
+    world.listings.run_publish().await.unwrap();
+    // A hidden rating doesn't count.
+    for (account, stars, hidden) in [("a", 4, false), ("b", 5, false), ("c", 1, true)] {
+        world
+            .store
+            .put_rating(&rating(account, stars, hidden))
+            .await
+            .unwrap();
+    }
+
+    let file = world.listings.catalog().await.unwrap();
+    // As the in-app store reads it.
+    let shelf = Shelf::read(
+        file.to_json().as_bytes(),
+        &marketplaces(&world),
+        now(&world),
+    )
+    .unwrap();
+    let [listing] = shelf.listings.as_slice() else {
+        panic!("{:?}", shelf.listings);
+    };
+    assert_eq!(listing.listing.id, ID);
+    assert_eq!(listing.listing.release.version, "1.0.0");
+    assert_eq!(
+        (
+            listing.name.as_deref(),
+            listing.summary.as_deref(),
+            listing.category.as_deref(),
+            listing.domain.as_deref(),
+            listing.rating,
+        ),
+        (
+            Some("Focus"),
+            Some("Keeps you on task"),
+            Some("productivity"),
+            Some("example.com"),
+            Some(4.5)
+        )
+    );
+    assert_eq!(listing.permissions, ["storage", "openUrl"]);
+}
+
+#[tokio::test]
+async fn the_catalog_leaves_out_store_fields_a_listing_lacks() {
+    let (world, ada, rex) = listed().await;
+    // A domain the account hasn't verified isn't shown.
+    world
+        .store
+        .set_domain(&ada.account.id, "example.com", "t")
+        .await
+        .unwrap();
+    published(&world, &ada, &rex, ID, &["1.0.0"]).await;
+    let file = world.listings.catalog().await.unwrap();
+    let entry = &file.catalog["listings"][0];
+    for absent in ["category", "domain", "rating"] {
+        assert!(entry.get(absent).is_none(), "{absent}: {entry}");
+    }
+    assert_eq!(entry["permissions"], serde_json::json!([]));
+    let shelf = Shelf::read(
+        file.to_json().as_bytes(),
+        &marketplaces(&world),
+        now(&world),
+    )
+    .unwrap();
+    let listing = &shelf.listings[0];
+    assert_eq!(
+        (&listing.category, &listing.domain, listing.rating),
+        (&None, &None, None)
+    );
+    assert_eq!(listing.name.as_deref(), Some("Focus"));
 }
 
 #[tokio::test]
@@ -840,6 +944,56 @@ async fn published_files_download_and_nothing_else_does() {
         world.listings.download("p/x").await,
         Err(Error::Account(accounts::Error::Upstream(_)))
     ));
+}
+
+#[tokio::test]
+async fn a_delisted_listings_feed_and_files_are_gone() {
+    let (world, ada, rex) = listed().await;
+    published(&world, &ada, &rex, ID, &["1.0.0"]).await;
+    let text = feed_by(&world, ID, 1).to_json();
+    world
+        .listings
+        .put_feed(&ada, ID, text.as_bytes())
+        .await
+        .unwrap();
+    let package = world
+        .store
+        .version(ID, "1.0.0")
+        .await
+        .unwrap()
+        .unwrap()
+        .blob;
+    let build = format!("a/{ID}/1.0.0/macos/Focus.zip");
+    world.blobs.put(&build, b"app").await.unwrap();
+    world
+        .blobs
+        .put("p/com.example.other/x", b"x")
+        .await
+        .unwrap();
+    assert!(world.listings.download(&package).await.is_ok());
+    let delist = TakedownInput {
+        action: Action::Delist,
+        listing: ID.to_owned(),
+        review: None,
+        reason: "malware".to_owned(),
+    };
+    world.community.take_down(&rex, &delist).await.unwrap();
+    let gone = Error::Account(accounts::Error::NotFound);
+    assert_eq!(world.listings.feed(ID).await, Err(gone.clone()));
+    assert_eq!(world.listings.download(&package).await, Err(gone.clone()));
+    assert_eq!(world.listings.download(&build).await, Err(gone));
+    // Other listings' files still download, and the catalog leaves it out.
+    assert_eq!(
+        world
+            .listings
+            .download("p/com.example.other/x")
+            .await
+            .unwrap(),
+        b"x"
+    );
+    let catalog = world.listings.catalog().await.unwrap();
+    let catalog = catalog.verify(&marketplaces(&world), now(&world)).unwrap();
+    assert!(catalog.listings.is_empty());
 }
 
 #[tokio::test]

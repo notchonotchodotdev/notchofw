@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use notcho_marketplace::accounts::Principal;
 use notcho_marketplace::community::{
-    Action, Category, Error, MIN_ACCOUNT_AGE, RETENTION, RatingInput, ReportDecision, ReportInput,
-    ReportState, TakedownInput,
+    Action, BlockView, Category, Error, MIN_ACCOUNT_AGE, RETENTION, RatingInput, ReportDecision,
+    ReportInput, ReportState, TakedownInput,
 };
-use notcho_marketplace::listings::{Kind, ListingInput, Search, State};
+use notcho_marketplace::listings::{BlockInput, Kind, ListingInput, Search, State};
 use notcho_marketplace::ports::Clock;
 use notcho_marketplace::store::{Account, Token};
 use support::listing_contract::version as record;
@@ -483,7 +483,14 @@ async fn a_reviewer_resolves_or_dismisses_a_report_once_with_a_reason() {
         ReportState::Resolved
     );
     // Decisions aren't takedowns: the developer sees none.
-    assert!(community.takedowns(&t.ada, ID).await.unwrap().is_empty());
+    assert!(
+        community
+            .takedowns(&t.ada, ID)
+            .await
+            .unwrap()
+            .takedowns
+            .is_empty()
+    );
 }
 
 // Takedowns.
@@ -518,7 +525,7 @@ async fn a_delisted_listing_leaves_search_and_the_public_reads_and_stays_on_reco
     // Kept for the record: its developer and reviewers still reach it.
     assert!(t.world.listings.uploads(&t.ada, ID).await.is_ok());
     assert_eq!(
-        community.takedowns(&t.ada, ID).await.unwrap(),
+        community.takedowns(&t.ada, ID).await.unwrap().takedowns,
         std::slice::from_ref(&done)
     );
     assert_eq!(code(community.takedowns(&t.bob, ID).await), "forbidden");
@@ -631,7 +638,49 @@ async fn decided_reports_and_hidden_reviews_go_a_year_after() {
     assert!(store.rating(&kept).await.unwrap().is_some());
     assert!(store.report(&open).await.unwrap().is_some());
     // The log keeps the decision and its reason.
-    assert_eq!(community.takedowns(&t.ada, ID).await.unwrap().len(), 1);
+    assert_eq!(
+        community
+            .takedowns(&t.ada, ID)
+            .await
+            .unwrap()
+            .takedowns
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn the_developer_sees_their_listings_blocks_and_why() {
+    let t = town().await;
+    let community = &t.world.community;
+    assert!(
+        community
+            .takedowns(&t.ada, ID)
+            .await
+            .unwrap()
+            .blocks
+            .is_empty()
+    );
+    let at = t.world.clock.now();
+    for (id, reason) in [(ID, "steals keys"), (OTHER, "spam")] {
+        let block = BlockInput {
+            versions: "1.0.0".to_owned(),
+            reason: reason.to_owned(),
+        };
+        t.world.listings.block(&t.rex, id, &block).await.unwrap();
+    }
+    // Only this listing's, without the reviewer; blocks aren't takedowns.
+    let seen = community.takedowns(&t.ada, ID).await.unwrap();
+    assert!(seen.takedowns.is_empty());
+    assert_eq!(
+        seen.blocks,
+        [BlockView {
+            versions: "1.0.0".to_owned(),
+            reason: "steals keys".to_owned(),
+            at,
+        }]
+    );
+    assert_eq!(code(community.takedowns(&t.bob, ID).await), "forbidden");
 }
 
 // The database failing.

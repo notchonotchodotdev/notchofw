@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
-import { type Answer, call, refusal, storedToken, waits } from "./market.ts";
+import { type Answer, call, nativeError, refusal, storedToken, waits } from "./market.ts";
 import { nativeNotcho } from "./native.ts";
 import type { Ports } from "./ports.ts";
 import { MANIFEST, parseObject } from "./project.ts";
@@ -28,11 +29,48 @@ function explain(answer: Answer): string {
   return `${message} (${code})${HINTS[code] ?? ""}`;
 }
 
-/** The `state` of an answer with one, else why there is none. */
-function stateOf(answer: Answer | { error: string }): { state: string } | { error: string } {
+/** The `state` of an answer with one, and the version it describes, else why there is none. */
+function stateOf(answer: Answer | { error: string }): { state: string; json: Record<string, unknown> } | { error: string } {
   if ("error" in answer) return answer;
   const { state } = answer.json;
-  return typeof state === "string" && answer.status < 300 ? { state } : { error: explain(answer) };
+  return typeof state === "string" && answer.status < 300 ? { state, json: answer.json } : { error: explain(answer) };
+}
+
+/** A published package URL's last segment: a plain file name, never `..` or a path. */
+const FILE_NAME = /\/([\w-][\w.-]*)$/;
+
+/**
+ * ADR 0032 §4 step 5: the countersigned package has new bytes, so the developer's feed must name
+ * them. Downloads `version`'s package, checks it is the one the marketplace published, has the
+ * native notcho (which checks it is signed by the developer's key) sign a feed listing it where it
+ * is served, and uploads that feed. Undefined when done, else why not.
+ */
+async function resignFeed(
+  ports: Ports,
+  { native, project, path, label, token }: Record<"native" | "project" | "path" | "label" | "token", string>,
+  version: Record<string, unknown>,
+): Promise<string | undefined> {
+  const { url, sha256 } = version;
+  const name = typeof url === "string" ? FILE_NAME.exec(url)?.[1] : undefined;
+  if (name === undefined) return `the marketplace gave no package URL for ${label}`;
+  const got = await ports.download(url as string);
+  if (got === undefined) return `couldn't download ${url}`;
+  if (got.status !== 200) return `${url} answered HTTP ${got.status}`;
+  if (`sha256:${createHash("sha256").update(got.bytes).digest("hex")}` !== sha256) {
+    return `${url} isn't the package the marketplace published: its SHA-256 differs`;
+  }
+  const dir = ports.makeTempDir("notcho-publish-");
+  try {
+    const [file, feed] = [join(dir, name), join(dir, "feed.json")];
+    ports.writeBytes(file, got.bytes);
+    const signed = await ports.run(native, ["feed", feed, (url as string).slice(0, -name.length), file], project);
+    if (signed.code !== 0) return nativeError(signed.stderr) || `the update feed of ${label} couldn't be signed`;
+    const put = await call(ports, "PUT", `${path}/feed`, { bytes: ports.readBytes(feed) as Uint8Array, type: "application/json" }, token);
+    if ("error" in put) return put.error;
+    return put.status === 204 ? undefined : explain(put);
+  } finally {
+    ports.remove(dir);
+  }
 }
 
 /** The listing's metadata (ADR 0032 §7): notcho.json's name and description, under package.json's `marketplace`. */
@@ -52,7 +90,8 @@ export function publishCommand(ports: Ports): Command {
     summary: "upload <id>-<version>.notchoplugin, and app builds, to the marketplace for review",
     flags: {
       [LISTING]: "first create the listing, or replace its metadata, from notcho.json and package.json's marketplace section",
-      [WAIT]: "wait until review is over and show the version's final state",
+      [WAIT]:
+        "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
     },
     operands: { usage: "[<os>=<file>...]", summary: "app builds of this version to upload too, os being macos, windows or linux" },
     async run({ project, flags, operands }) {
@@ -111,17 +150,22 @@ export function publishCommand(ports: Ports): Command {
       }
       if (!flags.has(WAIT)) return EXIT.ok;
 
-      let { state } = uploaded;
+      let { state, json } = uploaded;
       if (state === PENDING) ports.out("Waiting for review (Ctrl-C to stop)…");
       const wait = waits(ports);
       while (state === PENDING) {
         if (!(await wait(POLL_MS))) return fail(`stopped waiting; ${id} ${version} is still in review`);
         const polled = stateOf(await call(ports, "GET", `${path}/versions/${version}`, undefined, token));
         if ("error" in polled) return fail(polled.error);
-        state = polled.state;
+        ({ state, json } = polled);
         if (state !== PENDING) ports.out(`${id} ${version}: ${state}`);
       }
-      return state === "published" ? EXIT.ok : EXIT.failure;
+      if (state !== "published") return EXIT.failure;
+      const label = `${id} ${version}`;
+      const failed = await resignFeed(ports, { native: native.path, project, path, label, token }, json);
+      if (failed !== undefined) return fail(failed);
+      ports.out(`uploaded the update feed of ${label}, re-signed for the countersigned package`);
+      return EXIT.ok;
     },
   };
 }

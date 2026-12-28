@@ -20,6 +20,9 @@ const REQUEST_MS = 30_000;
 /** The slowest upload `request` waits for, in bytes a second: an app build is up to 200 MB. */
 const UPLOAD_BYTES_PER_S = 64 * 1024;
 
+/** How long `download` waits: a package is at most 20 MB, at `request`'s slowest rate. */
+const DOWNLOAD_MS = REQUEST_MS + ((20 * 1024 * 1024) / UPLOAD_BYTES_PER_S) * 1000;
+
 /** How long `request` waits for an answer to `body`: 30 s, and a bytes body (an upload) a second more for each 64 KB. */
 export function requestTimeout(body: string | Uint8Array | undefined): number {
   return body instanceof Uint8Array ? REQUEST_MS + Math.floor(body.length / UPLOAD_BYTES_PER_S) * 1000 : REQUEST_MS;
@@ -88,6 +91,14 @@ export function createNodePorts(version: string): Ports {
           signal: AbortSignal.timeout(requestTimeout(body)),
         });
         return { status: response.status, body: await response.text() };
+      } catch {
+        return undefined;
+      }
+    },
+    download: async (url) => {
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_MS) });
+        return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
       } catch {
         return undefined;
       }

@@ -6,6 +6,7 @@ use std::pin::Pin;
 
 use notcho_core::catalog::{Block, CatalogFile, Listing};
 use notcho_core::signature::{Countersignature, SignatureFile};
+use serde::Serialize;
 
 /// A boxed future, so ports stay object-safe.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -89,6 +90,27 @@ pub trait Scanner: Send + Sync {
     fn scan<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<Verdict, PortError>>;
 }
 
+/// A catalog listing with what the in-app store shows of it (`notcho_core::store::StoreListing`),
+/// signed with the rest of the catalog. A field the listing lacks is left out.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CatalogListing {
+    #[serde(flatten)]
+    pub listing: Listing,
+    pub name: String,
+    pub summary: String,
+    /// The listing's first category.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// The developer's verified domain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// The average rating, 1 to 5.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    /// The permissions its manifest asks for, by their manifest names.
+    pub permissions: Vec<String>,
+}
+
 /// The marketplace's signing key (ADR 0032 §4 step 4, §5, §9): a KMS in production, so the
 /// private key never leaves it. Each method signs through `notcho_core`, with its own prefix.
 pub trait Signer: Send + Sync {
@@ -100,7 +122,7 @@ pub trait Signer: Send + Sync {
     /// The catalog of `listings` that `expires` (seconds since 1970, UTC).
     fn catalog<'a>(
         &'a self,
-        listings: &'a [Listing],
+        listings: &'a [CatalogListing],
         expires: u64,
     ) -> BoxFuture<'a, Result<CatalogFile, PortError>>;
     /// A block of the `versions` (an npm range) of `plugin`, for `reason`.

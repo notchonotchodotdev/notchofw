@@ -164,10 +164,19 @@ feed-signature = the update feed's signature doesn't verify: { $error }
 feed-bad-signature = the developer's signature doesn't match the update feed
 feed-untrusted = the update feed isn't trusted: { $error }
 feed-expired = the update feed expired at { $expires } (seconds since 1970, UTC): it may be an old copy kept to hold the plugin back
-feed-wrong-size = the update is { $got } bytes, but its feed says { $expected }
-feed-wrong-hash = the update's SHA-256 isn't the one its feed gives
+feed-wrong-size = { $source ->
+    [store] the download is { $got } bytes, but the store says { $expected }
+   *[feed] the update is { $got } bytes, but its feed says { $expected }
+}
+feed-wrong-hash = { $source ->
+    [store] the download's SHA-256 isn't the one the store gives
+   *[feed] the update's SHA-256 isn't the one its feed gives
+}
 feed-package = the update isn't a valid package: { $error }
-feed-other-package = the update is { $id } { $version }, not the version its feed gives
+feed-other-package = { $source ->
+    [store] the download is { $id } { $version }, not the version the store gives
+   *[feed] the update is { $id } { $version }, not the version its feed gives
+}
 update-failed = not updated from its feed: { $error }
 revocations-failed = the marketplace's revocation list wasn't read: { $error }
 store-not-listed = the store's catalog doesn't list { $plugin }

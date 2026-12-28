@@ -849,7 +849,7 @@ fn a_download_that_doesn_t_match_its_feed_is_not_installed() {
     rig.respond(1, ok(package));
     assert!(rig.prompts().is_empty());
     assert!(
-        rig.warnings()[0].contains("SHA-256"),
+        rig.warnings()[0].contains("the update's SHA-256 isn't the one its feed gives"),
         "{:?}",
         rig.warnings()
     );
@@ -1599,7 +1599,7 @@ fn a_download_that_fails_or_doesn_t_match_its_listing_is_an_error_notice() {
     );
     assert_eq!(
         errors[1],
-        "not installed from the store: the update's SHA-256 isn't the one its feed gives"
+        "not installed from the store: the download's SHA-256 isn't the one the store gives"
     );
 }
 

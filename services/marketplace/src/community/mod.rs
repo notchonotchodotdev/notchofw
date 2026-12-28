@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{self, Principal};
 use crate::listings::{self, ListingView, Listings, VersionView};
 use crate::ports::{Clock, Random};
-use crate::store::StoreError;
+use crate::store::{StoreError, StoreResult};
 
 pub mod store;
 
@@ -86,6 +86,17 @@ impl From<StoreError> for Error {
 }
 
 type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Whether a moderator delisted listing `id`.
+pub(crate) async fn delisted(store: &dyn CommunityStore, id: &str) -> StoreResult<bool> {
+    let takedowns = store.takedowns(Some(id)).await?;
+    Ok(takedowns.iter().any(|t| t.action == Action::Delist))
+}
+
+/// The average of `count` ratings whose stars add up to `sum`; none without ratings.
+pub(crate) fn average(count: i64, sum: i64) -> Option<f64> {
+    (count > 0).then_some(sum as f64 / count as f64)
+}
 
 fn invalid(field: &'static str, why: &'static str) -> Error {
     accounts::Error::InvalidInput(field, why).into()
@@ -208,6 +219,24 @@ pub struct ReportView {
     pub created_at: i64,
 }
 
+/// A version block, as the listing's developer sees it: without the reviewer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockView {
+    /// An npm range.
+    pub versions: String,
+    pub reason: String,
+    pub at: i64,
+}
+
+/// What moderators took down of a listing, for its developer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Takedowns {
+    /// Oldest first.
+    pub takedowns: Vec<Moderation>,
+    /// Oldest first.
+    pub blocks: Vec<BlockView>,
+}
+
 /// The ports the community rules use.
 pub struct CommunityPorts {
     pub store: Arc<dyn CommunityStore>,
@@ -254,8 +283,7 @@ impl Community {
     /// Listing `id`, unless it was delisted.
     async fn listed(&self, id: &str) -> Result<listings::Listing> {
         let listing = self.find(id).await?;
-        let takedowns = self.ports.store.takedowns(Some(id)).await?;
-        if takedowns.iter().any(|t| t.action == Action::Delist) {
+        if delisted(self.ports.store.as_ref(), id).await? {
             return Err(accounts::Error::NotFound.into());
         }
         Ok(listing)
@@ -292,10 +320,12 @@ impl Community {
         self.listed(id).await?;
         let listing = self.listings.listing(id).await?;
         let (count, sum) = self.ports.store.rating_totals(id).await?;
-        let average = (count > 0).then_some(sum as f64 / count as f64);
         Ok(ListingPage {
             listing,
-            rating: RatingSummary { count, average },
+            rating: RatingSummary {
+                count,
+                average: average(count, sum),
+            },
         })
     }
 
@@ -446,13 +476,24 @@ impl Community {
         Ok(report.id)
     }
 
-    /// The takedowns of listing `id`, with their reasons, for its developer.
-    pub async fn takedowns(&self, principal: &Principal, id: &str) -> Result<Vec<Moderation>> {
+    /// The takedowns and version blocks of listing `id`, with their reasons, for its developer.
+    pub async fn takedowns(&self, principal: &Principal, id: &str) -> Result<Takedowns> {
         let listing = self.find(id).await?;
         if listing.account_id != principal.account.id {
             return Err(accounts::Error::Forbidden.into());
         }
-        Ok(self.ports.store.takedowns(Some(id)).await?)
+        let takedowns = self.ports.store.takedowns(Some(id)).await?;
+        let blocks = self.ports.store.blocks().await?;
+        let blocks = blocks
+            .into_iter()
+            .filter(|b| b.block.plugin == id)
+            .map(|b| BlockView {
+                versions: b.block.versions,
+                reason: b.block.reason,
+                at: b.at,
+            })
+            .collect();
+        Ok(Takedowns { takedowns, blocks })
     }
 
     // What moderators (reviewers) do.

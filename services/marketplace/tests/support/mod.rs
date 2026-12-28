@@ -251,7 +251,7 @@ impl Signer for FakeSigner {
 
     fn catalog<'a>(
         &'a self,
-        listings: &'a [notcho_core::catalog::Listing],
+        listings: &'a [notcho_marketplace::ports::CatalogListing],
         expires: u64,
     ) -> BoxFuture<'a, Result<notcho_core::catalog::CatalogFile, PortError>> {
         Box::pin(async move {

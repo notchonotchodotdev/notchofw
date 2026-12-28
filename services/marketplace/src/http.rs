@@ -742,8 +742,7 @@ async fn takedowns(
     Auth(principal): Auth,
     Path(id): Path<String>,
 ) -> Result<Response, community::Error> {
-    let takedowns = town.takedowns(&principal, &id).await?;
-    Ok(Json(json!({ "takedowns": takedowns })).into_response())
+    Ok(Json(town.takedowns(&principal, &id).await?).into_response())
 }
 
 async fn report(
