@@ -19,7 +19,7 @@ use super::*;
 use crate::ports::Verdict;
 
 /// The version of the rules below: raise it when one changes, so a report says which it ran.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 /// Who the automated checks are in the review log.
 pub const CHECKS_ACTOR: &str = "checks";
 /// More escaped characters (`\x..`, `\u....`) than this reads as obfuscation.
@@ -102,6 +102,9 @@ impl Listings {
                     Outcome::Pass,
                     "reads and its signature verifies",
                 ));
+                if manifest.license().is_some() {
+                    checks.push(license(&manifest));
+                }
                 let (check, found) = self.permissions(version, &manifest).await?;
                 checks.push(check);
                 diff = Some(found);
@@ -266,6 +269,20 @@ fn size(len: usize, most: usize) -> Check {
     } else {
         result("size", Outcome::Pass, format!("{len} bytes"))
     }
+}
+
+/// Whether a paid package requires a notcho that checks its license (ADR 0033 §4), as
+/// `notcho validate` warns.
+fn license(manifest: &Manifest) -> Check {
+    if !manifest.allows_hosts_before_licenses() {
+        return result("license", Outcome::Pass, "requires notcho 1.0.0 or later");
+    }
+    let detail = format!(
+        "engines.notcho `{}` allows notcho older than 1.0.0, which runs a paid plugin without \
+         checking its license: require ^1.0.0 or later",
+        manifest.engines()
+    );
+    result("license", Outcome::Fail, detail)
 }
 
 /// The package's manifest and code, if it reads under §12.1 and §12.2 and its signature verifies;

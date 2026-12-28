@@ -2654,6 +2654,73 @@ mod blocked {
     }
 
     #[test]
+    fn a_running_guest_plugin_at_a_blocked_version_stops_and_is_refused_after() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        let store = Arc::new(MemoryKvStore::default());
+        rig.host_guest(guest("1.0.0", &store)).unwrap();
+        assert!(rig.running(GUEST));
+        let mut effects = rig
+            .block(block(&key(9), GUEST, "1.0.0", "malware"))
+            .unwrap();
+        effects.extend(rig.pump());
+        assert!(!rig.running(GUEST), "{effects:?}");
+        assert!(!rig.manager.plugins(&[])[0].enabled);
+        assert_eq!(
+            notices(&effects),
+            [(
+                Severity::Warning,
+                GUEST.to_owned(),
+                "disabled: the marketplace blocked this version (malware); update or uninstall it in Settings".to_owned()
+            )]
+        );
+        // Its app sends the same version again: refused, as an install would be.
+        let again = rig.host_guest(guest("1.0.0", &store));
+        assert!(
+            matches!(
+                &again,
+                Err(SideLoadError::Invalid(InstallError::Blocked { plugin, version, reason }))
+                    if plugin == GUEST && version == "1.0.0" && reason == "malware"
+            ),
+            "{again:?}"
+        );
+        assert!(!rig.running(GUEST));
+        // A version outside the block is hosted, still off until the user turns it on here.
+        rig.host_guest(guest("1.0.1", &store)).unwrap();
+        assert!(!rig.running(GUEST));
+        let listed = rig.manager.plugins(&[]);
+        assert!(!listed[0].blocked && !listed[0].enabled, "{listed:?}");
+    }
+
+    #[test]
+    fn a_standalone_app_s_own_plugin_at_a_blocked_version_stops_too() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        rig.manager.updates_with_app(ID);
+        rig.launch();
+        assert!(rig.running(ID));
+        let mut effects = rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        effects.extend(rig.pump());
+        assert!(!rig.running(ID), "{effects:?}");
+        assert_eq!(notices(&effects).len(), 1, "{effects:?}");
+    }
+
+    #[test]
+    fn a_block_leaves_a_guest_plugin_the_user_turned_off_alone() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        let store = Arc::new(MemoryKvStore::default());
+        rig.host_guest(guest("1.0.0", &store)).unwrap();
+        rig.manager
+            .disable(GUEST, &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        rig.pump();
+        let effects = rig.block(block(&key(9), GUEST, "*", "malware")).unwrap();
+        assert!(notices(&effects).is_empty(), "{effects:?}");
+    }
+
+    #[test]
     fn a_blocked_version_does_not_install() {
         let mut rig = rig(&[], []);
         with_market(&mut rig);

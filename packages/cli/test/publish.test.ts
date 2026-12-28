@@ -199,9 +199,20 @@ describe("notcho publish", () => {
     });
     expect(fake.out).toEqual([
       `uploaded ${ID} 1.0.0: pending`,
+      "uploading the macos build Focus.dmg (0.0 MB)…",
       "uploaded the macos build Focus.dmg: pending",
+      "uploading the windows build Focus-windows.zip (0.0 MB)…",
       "uploaded the windows build Focus-windows.zip: pending",
     ]);
+  });
+
+  it("says how big a build is before it uploads it", async () => {
+    const fake = world({
+      files: { [DMG]: new Uint8Array(1.5 * 1024 * 1024) },
+      answers: [PENDING, json(201, { state: "pending" })],
+    });
+    expect((await publish(fake, [], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.ok);
+    expect(fake.out[1]).toBe("uploading the macos build Focus.dmg (1.5 MB)…");
   });
 
   it("names a build file safely in the query", async () => {

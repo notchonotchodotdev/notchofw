@@ -13,6 +13,7 @@ const WAIT = "--wait";
 const OSES = ["macos", "windows", "linux"];
 /** How often `--wait` asks whether review is over. */
 const POLL_MS = 30_000;
+const MB = 1024 * 1024;
 const PENDING = "pending";
 /** What to do about a refusal, after the marketplace's own message. */
 const HINTS: Readonly<Record<string, string>> = {
@@ -103,6 +104,7 @@ export function publishCommand(ports: Ports): Command {
         const file = basename(build.path);
         const bytes = ports.readBytes(build.path) as Uint8Array;
         const url = `${path}/versions/${version}/builds/${build.os}?file=${encodeURIComponent(file)}`;
+        ports.out(`uploading the ${build.os} build ${file} (${(bytes.length / MB).toFixed(1)} MB)…`);
         const built = stateOf(await call(ports, "PUT", url, { bytes, type: "application/octet-stream" }, token));
         if ("error" in built) return fail(built.error);
         ports.out(`uploaded the ${build.os} build ${file}: ${built.state}`);

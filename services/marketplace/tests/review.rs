@@ -173,7 +173,7 @@ async fn a_clean_package_goes_to_review_with_its_report() {
     assert_eq!(view.state, State::InReview);
     assert_eq!(reason(&view), None);
     let report = report_of(&view);
-    assert_eq!(report["rules"], 1);
+    assert_eq!(report["rules"], 2);
     assert_eq!(
         outcomes(&report),
         pairs(&[
@@ -462,6 +462,34 @@ async fn a_package_that_no_longer_reads_is_rejected() {
             "{version}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_paid_package_a_notcho_older_than_1_0_0_would_run_free_is_rejected() {
+    let (world, ada, _) = listed().await;
+    let paid = |version: &str, engines: &str| {
+        let mut manifest = manifest(ID, version);
+        manifest["license"] = json!({ "marketplace": "market.notchonotcho.dev" });
+        manifest["engines"]["notcho"] = json!(engines);
+        signed_code(&manifest, "x", &key(1), vec![])
+    };
+    upload(&world, &ada, &paid("1.0.0", ">=0.9.0")).await;
+    upload(&world, &ada, &paid("1.1.0", "^1.0.0")).await;
+    world.listings.run_checks().await.unwrap();
+    let old = mine(&world, &ada, "1.0.0").await;
+    assert_eq!(old.state, State::Rejected);
+    let report = report_of(&old);
+    assert_eq!(outcomes(&report)[2], pairs(&[("license", "fail")])[0]);
+    assert_eq!(
+        detail(&report, "license"),
+        "engines.notcho `>=0.9.0` allows notcho older than 1.0.0, which runs a paid plugin \
+         without checking its license: require ^1.0.0 or later"
+    );
+    let new = mine(&world, &ada, "1.1.0").await;
+    assert_eq!(new.state, State::InReview);
+    let report = report_of(&new);
+    assert_eq!(outcomes(&report)[2], pairs(&[("license", "pass")])[0]);
+    assert_eq!(detail(&report, "license"), "requires notcho 1.0.0 or later");
 }
 
 #[tokio::test]
@@ -759,8 +787,8 @@ async fn a_reviewer_sees_the_report_the_builds_and_the_log() {
     assert_eq!(view.listing, ID);
     assert_eq!(view.owner, ada.account.id);
     assert_eq!(view.version.state, State::InReview);
-    assert_eq!(report_of(&view.version)["rules"], 1);
-    assert_eq!(build_report(&view.version)["rules"], 1);
+    assert_eq!(report_of(&view.version)["rules"], 2);
+    assert_eq!(build_report(&view.version)["rules"], 2);
     assert_eq!(view.log.len(), 2);
     assert_eq!(
         world.listings.review(&rex, ID, "9.0.0").await.unwrap_err(),

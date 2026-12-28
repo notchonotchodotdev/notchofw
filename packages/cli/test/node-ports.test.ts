@@ -6,7 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { changedPath, createNodePorts, entryKind, exitStatus, ignoreClosedInput, readKeys, typescriptLibDir } from "../src/node-ports.ts";
+import {
+  changedPath,
+  createNodePorts,
+  entryKind,
+  exitStatus,
+  ignoreClosedInput,
+  readKeys,
+  requestTimeout,
+  typescriptLibDir,
+} from "../src/node-ports.ts";
 
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -345,6 +354,15 @@ describe("node ports", () => {
     ]);
     await new Promise((resolve) => server.close(resolve));
     expect(await ports.request(url, { method: "POST", headers: {} })).toBeUndefined();
+  });
+
+  it("gives an API call 30 s and an upload a second more for each 64 KB it sends", () => {
+    expect(requestTimeout(undefined)).toBe(30_000);
+    expect(requestTimeout("a".repeat(1_000_000))).toBe(30_000);
+    expect(requestTimeout(new Uint8Array(0))).toBe(30_000);
+    expect(requestTimeout(new Uint8Array(64 * 1024))).toBe(31_000);
+    // 64 KB/s at the slowest: a 200 MB app build gets about 53 minutes.
+    expect(requestTimeout(new Uint8Array(2 * 1024 * 1024))).toBe(30_000 + 32_000);
   });
 
   it("fires a timer once unless it is cancelled", () => {

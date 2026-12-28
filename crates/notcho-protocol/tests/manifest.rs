@@ -922,3 +922,31 @@ fn a_paid_plugin_names_the_marketplace_whose_license_it_needs() {
     );
     rejects(&with("license", json!("market")), "license");
 }
+
+#[test]
+fn a_range_that_allows_a_notcho_older_than_1_0_0_is_told() {
+    let engines = |range: &str| {
+        let manifest = ok(&with("engines", json!({ "notcho": range })));
+        manifest.allows_hosts_before_licenses()
+    };
+    for older in [
+        "*",
+        ">=0.9.0",
+        "^0.9.0",
+        "^0.9.0 || ^1.0.0",
+        "<2.0.0",
+        "1.0.0-beta - 1.2.0 || 0.1.0",
+    ] {
+        assert!(engines(older), "{older}");
+    }
+    for newer in [
+        "^1.0.0",
+        ">=1.0.0",
+        "1.2.3",
+        "^1.0.0-beta",
+        ">=1.0.0-0",
+        "^2.0.0",
+    ] {
+        assert!(!engines(newer), "{newer}");
+    }
+}

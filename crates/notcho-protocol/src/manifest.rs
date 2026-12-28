@@ -582,6 +582,13 @@ impl Manifest {
         self.license.as_deref()
     }
 
+    /// Whether `engines.notcho` allows a notcho older than 1.0.0, the first that checks a paid
+    /// plugin's license (ADR 0033 §4), so one would run it free.
+    pub fn allows_hosts_before_licenses(&self) -> bool {
+        let older = Range::parse("<1.0.0-0").expect("a valid range");
+        self.engines.allows_any(&older)
+    }
+
     /// Whether a host of version `host` may load the plugin (`engines.notcho`, npm semantics: a
     /// pre-release host matches only a range that names a pre-release of the same version).
     pub fn supports_host(&self, host: &str) -> bool {

@@ -15,8 +15,15 @@ import type { EntryKind, Ports, Process, RunResult } from "./ports.ts";
 
 /** How long `upgradeStatus` waits for an answer, so a program that never answers doesn't hang the CLI. */
 const UPGRADE_STATUS_MS = 2000;
-/** How long `request` waits for a whole answer. */
+/** How long `request` waits for a whole answer to an API call. */
 const REQUEST_MS = 30_000;
+/** The slowest upload `request` waits for, in bytes a second: an app build is up to 200 MB. */
+const UPLOAD_BYTES_PER_S = 64 * 1024;
+
+/** How long `request` waits for an answer to `body`: 30 s, and a bytes body (an upload) a second more for each 64 KB. */
+export function requestTimeout(body: string | Uint8Array | undefined): number {
+  return body instanceof Uint8Array ? REQUEST_MS + Math.floor(body.length / UPLOAD_BYTES_PER_S) * 1000 : REQUEST_MS;
+}
 
 /** Real Ports backed by the process, Node's fs and child_process (Bun implements all three). */
 export function createNodePorts(version: string): Ports {
@@ -78,7 +85,7 @@ export function createNodePorts(version: string): Ports {
           method,
           headers,
           body: (body ?? null) as BodyInit | null,
-          signal: AbortSignal.timeout(REQUEST_MS),
+          signal: AbortSignal.timeout(requestTimeout(body)),
         });
         return { status: response.status, body: await response.text() };
       } catch {

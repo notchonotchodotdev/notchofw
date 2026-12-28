@@ -511,9 +511,9 @@ impl Manager {
     }
 
     /// Keeps `block` (ADR 0031's 2026-12-27 amendment) if a marketplace the installer knows signed
-    /// it: from then on the versions it names don't install, and the enabled plugins installed at
-    /// one of them are disabled once, with a notice each giving its reason. The developer's key
-    /// stays trusted.
+    /// it: from then on the versions it names don't install nor run as a guest's, and the enabled
+    /// plugins installed or hosted at one of them are disabled once, with a notice each giving its
+    /// reason. The developer's key stays trusted.
     pub fn block(
         &mut self,
         block: Block,
@@ -532,6 +532,13 @@ impl Manager {
                     .is_some_and(|m| block.covers(plugin, &m.version().to_string()))
             })
             .map(str::to_owned)
+            .chain(
+                (self.guests.iter())
+                    .filter(|(plugin, guest)| {
+                        guest.enabled && block.covers(plugin, &guest.manifest.version().to_string())
+                    })
+                    .map(|(plugin, _)| plugin.clone()),
+            )
             .collect();
         let reason = block.reason.as_str();
         let messages = (
@@ -1151,6 +1158,15 @@ impl Manager {
             parse_for_host(&package.manifest, self.installer.host_version()).map_err(invalid)?;
         check_abi(&manifest).map_err(invalid)?;
         let id = manifest.id().to_owned();
+        let version = manifest.version().to_string();
+        if let Some(block) = (self.registry.blocks().iter()).find(|b| b.covers(&id, &version)) {
+            let reason = block.reason.clone();
+            return Err(invalid(InstallError::Blocked {
+                plugin: id,
+                version,
+                reason,
+            }));
+        }
         if self.registry.get(&id).is_some() || self.side_loaded.contains_key(&id) {
             return Err(SideLoadError::AlreadyLoaded(id));
         }

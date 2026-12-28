@@ -108,7 +108,7 @@ The same project always packs to the same bytes: files go in a fixed order, with
 
 ## Share it
 
-There is no plugin store yet, and packages aren't signed in 1.0. Signing and a plugin directory are planned for a later 1.x release (spec §2, §13.6): the name `notcho.sig` is already reserved in the package, so 1.0 apps will accept signed packages and install them as unsigned. For now, share the `.notchoplugin` file however you like: a download link, a GitHub release, a message.
+There are two ways to share a plugin. The marketplace lists it for every notcho user: sign in with `notcho login`, link your signing key with `notcho keys link`, then upload with `notcho publish`. Every version is checked automatically and then reviewed by a person before it's published. You can also share the signed `.notchoplugin` file yourself: a download link, a GitHub release, a message.
 
 Tell your users what the plugin does and why it needs each permission. The app shows them the list when they install it.
 
@@ -161,7 +161,7 @@ The listing's name and summary come from `name` and `description` in `notcho.jso
 bunx notcho publish macos=dist/Focus.dmg windows=dist/Focus-windows.zip
 ```
 
-Each version goes to review first, so it shows as `pending`. `--wait` waits for review to end, asking every 30 seconds, and shows the final state; it exits 0 only when the version is published. Ctrl-C stops waiting; the version stays in review.
+Publish prints each build's size before uploading it; a large build can take a while on a slow connection. Each version goes to review first, so it shows as `pending`. Automated checks run first: they reject a package that no longer reads, isn't signed or carries malware, and a paid plugin (one with `license`) whose `engines.notcho` allows a notcho older than 1.0.0, which would run it free. A reviewer then approves or rejects it. `--wait` waits for review to end, asking every 30 seconds, and shows the final state; it exits 0 only when the version is published. Ctrl-C stops waiting; the version stays in review.
 
 When the marketplace refuses an upload, publish shows why, with its code: for example `the listing has this version or a later one; raise the version (version_not_newer)`. Other codes are `id_taken` and `id_reserved` (the id belongs to another account), `invalid_package`, `unsigned`, `key_not_linked` (run `notcho keys link`), `too_large` and `rate_limited` (wait and try again).
 
