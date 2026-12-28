@@ -1,7 +1,8 @@
 //! Checking installed plugins' update feeds (ADR 0031's amendment, spec §13.6). [`Updates`] sends
 //! the requests, a feed's and then its newest version's package, through the network port, follows
 //! redirects to `https://` URLs, and hands back what arrived; the [`crate::manager::Manager`]
-//! verifies it and installs the package through the usual update prompt. Answers come back on the
+//! verifies it and installs the package through the usual update prompt. With a marketplace, its
+//! revocation list is fetched alongside, anonymously (ADR 0032 §5). Answers come back on the
 //! network's threads and reach the actor through the `post` it was given.
 
 use std::collections::BTreeMap;
@@ -11,6 +12,7 @@ use std::time::Duration;
 
 use url::{Host, Url};
 
+use crate::catalog::REVOCATIONS_LIMIT;
 use crate::feed::{FEED_LIMIT, FeedError, Release};
 use crate::l10n::Message;
 use crate::network::{HttpClient, HttpError, HttpRequest, HttpResponse};
@@ -26,6 +28,13 @@ pub const FEED_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// The most redirects one request follows.
 pub const MAX_REDIRECTS: usize = 5;
+/// The marketplace (ADR 0032), unless [`MARKET_VAR`] names another (a staging one).
+pub const MARKET_URL: &str = "https://market.notchonotcho.dev";
+/// The environment variable that overrides [`MARKET_URL`], as the CLI's does.
+pub const MARKET_VAR: &str = "NOTCHO_MARKET_URL";
+/// What answers for the marketplace's revocation list carry in place of a plugin id, which is
+/// never empty.
+pub(crate) const REVOCATIONS: &str = "";
 
 /// An exchange's outcome, posted back to the actor for [`Updates::answered`].
 #[derive(Debug)]
@@ -62,6 +71,8 @@ pub struct Updates {
     ids: Arc<AtomicU64>,
     pending: BTreeMap<u64, Pending>,
     timer: Option<TimerId>,
+    /// The marketplace's revocation list; `None` fetches none.
+    revocations: Option<String>,
 }
 
 impl Updates {
@@ -73,7 +84,17 @@ impl Updates {
             ids,
             pending: BTreeMap::new(),
             timer: None,
+            revocations: None,
         }
+    }
+
+    /// Fetches the revocation list of the marketplace at `market` (its `https://` origin) with
+    /// each daily check: `<market>/v1/revocations`.
+    #[must_use]
+    pub fn with_market(mut self, market: &str) -> Self {
+        let market = market.trim_end_matches('/');
+        self.revocations = Some(format!("{market}/v1/revocations"));
+        self
     }
 
     /// Arms the next check `after` from now.
@@ -115,6 +136,35 @@ impl Updates {
                 usize::try_from(r.size).unwrap_or(usize::MAX),
             )
         });
+        self.get(plugin, url, release, timeout, max_body);
+        Ok(())
+    }
+
+    /// Fetches the marketplace's revocation list, unless there is none or it is in flight. It is
+    /// anonymous: no header, no body.
+    pub(crate) fn fetch_revocations(&mut self) -> Result<(), UpdateError> {
+        let Some(list) = self.revocations.clone() else {
+            return Ok(());
+        };
+        if self.is_checking(REVOCATIONS) {
+            return Ok(());
+        }
+        let url = Url::parse(&list)
+            .ok()
+            .filter(reachable)
+            .ok_or(UpdateError::Address { url: list })?;
+        self.get(REVOCATIONS, url, None, FEED_TIMEOUT, REVOCATIONS_LIMIT);
+        Ok(())
+    }
+
+    fn get(
+        &mut self,
+        plugin: &str,
+        url: Url,
+        release: Option<Release>,
+        timeout: Duration,
+        max_body: usize,
+    ) {
         let request = HttpRequest {
             method: "GET".to_owned(),
             url,
@@ -129,7 +179,6 @@ impl Updates {
             redirects: 0,
             release,
         });
-        Ok(())
     }
 
     fn send(&mut self, pending: Pending) {

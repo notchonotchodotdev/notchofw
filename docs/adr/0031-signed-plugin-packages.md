@@ -211,7 +211,7 @@ The marketplace keys are the countersigning keys a host ships (above). The licen
 
 ### The revocation list and version blocks
 
-The marketplace serves one revocation list, fetched daily with the catalog from a URL shipped beside its keys. The list itself isn't signed: each entry is, so a mirror can serve it and nobody can forge an entry.
+The marketplace serves one revocation list, fetched daily with the catalog from a URL shipped beside its keys. The list itself isn't signed: each entry is, so a mirror can serve it and nobody can forge an entry. As built (NOT-533), every host fetches `https://market.notchonotcho.dev/v1/revocations` anonymously with its daily update checks (`NOTCHO_MARKET_URL` names another marketplace, for development); the catalog is left to the in-app store. Kept entries are never dropped, so the list needs no time of its own: an older copy changes nothing, and the catalog's `expires` is what bounds a freeze.
 
 ```json
 {

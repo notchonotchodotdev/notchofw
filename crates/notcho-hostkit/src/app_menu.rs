@@ -74,7 +74,8 @@ impl MenuItem {
     /// The menu of the app `mode`, `developer_mode` the `developerConnection` setting. A
     /// standalone app has no Install Plugin…, and Developer Mode only in a development build; its
     /// plugin section toggles only the other apps' plugins it hosts, after Enable `<name>`… while
-    /// the list says its own isn't installed.
+    /// the list says its own isn't installed, and its own while disabled (by a block, ADR 0031),
+    /// so it can be enabled again.
     pub fn items_in(
         plugins: Option<&[InstalledPlugin]>,
         mode: &AppMode,
@@ -87,13 +88,13 @@ impl MenuItem {
             let declined = plugins
                 .is_some_and(|list| list.iter().all(|p| p.from.is_some()))
                 .then_some(Self::EnablePlugin);
-            let guests = plugins
+            let toggles = plugins
                 .unwrap_or_default()
                 .iter()
-                .filter(|p| p.from.is_some())
+                .filter(|p| p.from.is_some() || !p.enabled)
                 .cloned()
                 .map(Self::Plugin);
-            let section: Vec<Self> = declined.into_iter().chain(guests).collect();
+            let section: Vec<Self> = declined.into_iter().chain(toggles).collect();
             let separator = (!section.is_empty()).then_some(Self::Separator);
             let app = [Self::Settings, Self::About];
             return section

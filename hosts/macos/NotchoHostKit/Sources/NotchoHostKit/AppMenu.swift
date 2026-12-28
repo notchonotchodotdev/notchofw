@@ -107,13 +107,14 @@ public enum AppMenu {
     /// there are none. A long list scrolls: AppKit scrolls a menu taller than the screen. A
     /// standalone app (spec §15.8) has no Install Plugin…, but its About, and Developer Mode only in
     /// a development build, and Check for Updates… when it `updates` itself; its plugin section toggles
-    /// only the other apps' plugins it hosts, after Enable `<name>`… while the list says its own isn't installed.
+    /// only the other apps' plugins it hosts, after Enable `<name>`… while the list says its own isn't installed,
+    /// and its own while disabled (by a block, ADR 0031), so it can be enabled again.
     public static func items(plugins: [MenuPlugin]?, developerMode: Bool, mode: AppMode, updates: Bool = false) -> [AppMenuItem] {
         let developer: [AppMenuItem] = mode.hasDeveloperConnection ? [.developerMode(on: developerMode)] : []
         guard mode.managesPlugins else {
             let declined = plugins?.allSatisfy { $0.from != nil } ?? false
-            let guests = (plugins ?? []).filter { $0.from != nil }.map(AppMenuItem.plugin)
-            let section = (declined ? [.enablePlugin(app: mode.name)] : []) + guests
+            let toggles = (plugins ?? []).filter { $0.from != nil || !$0.enabled }.map(AppMenuItem.plugin)
+            let section = (declined ? [.enablePlugin(app: mode.name)] : []) + toggles
             let check: [AppMenuItem] = updates ? [.checkForUpdates] : []
             return section + (section.isEmpty ? [] : [.separator]) + [.settings, .about(app: mode.name)] + check + developer + [
                 .separator, .quit(app: mode.name),

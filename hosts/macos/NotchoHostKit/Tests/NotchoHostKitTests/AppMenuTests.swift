@@ -101,6 +101,18 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(AppMenuItem.plugin(guest).command == .enable(plugin: "dev.timer"))
 }
 
+/// A standalone app's own plugin a block disabled (ADR 0031) is listed while disabled, so it can be enabled again.
+@Test func aStandaloneAppListsItsOwnPluginWhileDisabled() {
+    let weather = AppMode.single(name: "Weather", plugin: "w.notchoplugin", development: false)
+    let own = MenuPlugin(id: "dev.weather", name: "Weather", enabled: false)
+    let guest = MenuPlugin(id: "dev.timer", name: "Timer", enabled: true, from: "Pomodoro")
+    #expect(
+        AppMenu.items(plugins: [own, guest], developerMode: false, mode: weather) == [
+            .plugin(own), .plugin(guest), .separator, .settings, .about(app: "Weather"), .separator, .quit(app: "Weather"),
+        ])
+    #expect(AppMenuItem.plugin(own).command == .enable(plugin: "dev.weather"))
+}
+
 @Test func aStandaloneDevelopmentBuildKeepsDeveloperMode() {
     let weather = AppMode.single(name: "Weather", plugin: "w.notchoplugin", development: true)
     #expect(

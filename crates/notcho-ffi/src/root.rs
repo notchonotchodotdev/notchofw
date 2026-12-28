@@ -143,6 +143,8 @@ fn driver(
     let generations = Arc::new(AtomicU32::default());
     let request_ids = Arc::new(AtomicU64::default());
     let exchanges = Arc::new(AtomicU64::default());
+    let market =
+        std::env::var(updates::MARKET_VAR).unwrap_or_else(|_| updates::MARKET_URL.to_owned());
     let mut prompts = Prompts {
         host: host.clone(),
         ids: request_ids.clone(),
@@ -202,7 +204,7 @@ fn driver(
             context,
             logger.clone(),
         )
-        .with_updates(Updates::new(public.clone(), post, exchanges.clone()));
+        .with_updates(Updates::new(public.clone(), post, exchanges.clone()).with_market(&market));
         let settings = SettingsService::load(settings.clone(), host.clone());
         // At every build, so a rebuilt core tells the host again what it loaded.
         observer.settings_changed(settings.current().to_json().to_string());

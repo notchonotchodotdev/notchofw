@@ -169,6 +169,7 @@ feed-wrong-hash = the update's SHA-256 isn't the one its feed gives
 feed-package = the update isn't a valid package: { $error }
 feed-other-package = the update is { $id } { $version }, not the version its feed gives
 update-failed = not updated from its feed: { $error }
+revocations-failed = the marketplace's revocation list wasn't read: { $error }
 updates-none = No plugin updates: every plugin with an update feed is up to date
 updates-failed = Not every plugin could be checked for updates; the log says why
 updates-guest = Plugin updates aren't checked while another app draws the notch

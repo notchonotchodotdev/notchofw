@@ -2,7 +2,7 @@
 //! `AppMenu` and `PluginsSettingsModel` in single-app mode): its own name, no plugin manager, and
 //! the other apps' plugins it hosts as `from <app>`.
 
-use notcho_hostkit::app_menu::MenuItem;
+use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
 use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::plugin_settings::{InstalledPlugin, PaneAction, RowKind, SettingsPane};
@@ -104,6 +104,28 @@ fn a_standalone_host_toggles_the_other_apps_plugins_it_hosts() {
         MenuItem::items_in(Some(&[guest]), &weather(), true),
         declined,
         "its own was declined"
+    );
+}
+
+#[test]
+fn a_standalone_app_lists_its_own_plugin_while_disabled_so_it_can_be_enabled_again() {
+    let mut own = plugin("com.example.weather", None);
+    own.enabled = false;
+    own.blocked = true;
+    let guest = plugin("b", Some("Clock"));
+    let mut expected = vec![
+        MenuItem::Plugin(own.clone()),
+        MenuItem::Plugin(guest.clone()),
+        MenuItem::Separator,
+    ];
+    expected.extend(APP);
+    assert_eq!(
+        MenuItem::items_in(Some(&[own.clone(), guest]), &weather(), true),
+        expected
+    );
+    assert_eq!(
+        MenuItem::Plugin(own).command(),
+        Some(CoreCommand::Enable("com.example.weather".to_owned()))
     );
 }
 

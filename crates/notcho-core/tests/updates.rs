@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use notcho_core::actor::{Input, Logic};
-use notcho_core::catalog::{Block, block};
+use notcho_core::catalog::{Block, REVOCATIONS_LIMIT, RevocationList, block};
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::feed::{FEED_LIMIT, FeedFile, Release, sign_feed};
 use notcho_core::host::{HostCall, RecordingHost, Severity};
 use notcho_core::installer::{Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles};
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
+use notcho_core::license::{Licenses, revoke_license};
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager};
@@ -30,7 +31,8 @@ use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::MemorySettingsRepo;
 use notcho_core::signature::{DeveloperKey, hash, revoke, sign};
 use notcho_core::updates::{
-    Answer, CHECK_EVERY, DOWNLOAD_TIMEOUT, FEED_TIMEOUT, FIRST_CHECK, MAX_REDIRECTS, Updates,
+    Answer, CHECK_EVERY, DOWNLOAD_TIMEOUT, FEED_TIMEOUT, FIRST_CHECK, MARKET_URL, MARKET_VAR,
+    MAX_REDIRECTS, Updates,
 };
 use notcho_protocol::bridge::{Environment, Platform, Preferences};
 use notcho_protocol::event::HostEvent;
@@ -44,6 +46,7 @@ use zip::write::SimpleFileOptions;
 const A: &str = "com.example.a";
 const B: &str = "com.example.b";
 const FEED: &str = "https://example.com/a/feed.json";
+const MARKET: &str = "market.notchonotcho.dev";
 /// When the test feeds expire: a day after the rig's clock starts, at 1970.
 const EXPIRES: u64 = 86_400;
 
@@ -183,6 +186,18 @@ fn rig_with(installed: Installed, held: bool, wired: bool) -> Rig {
 
 /// `rig_with` whose registry keeps the marketplaces' `blocks`.
 fn rig_blocking(installed: Installed, held: bool, wired: bool, blocks: &[Block]) -> Rig {
+    rig_full(installed, held, wired, blocks, None)
+}
+
+/// `rig_blocking` that knows the marketplace at `market`: key 9 its marketplace key, key 8 its
+/// license key, and its revocation list fetched with the checks.
+fn rig_full(
+    installed: Installed,
+    held: bool,
+    wired: bool,
+    blocks: &[Block],
+    market: Option<&str>,
+) -> Rig {
     let files = Arc::new(MemoryPluginFiles::default());
     let mut stored = Entries::new();
     if !blocks.is_empty() {
@@ -231,8 +246,12 @@ fn rig_blocking(installed: Installed, held: bool, wired: bool, blocks: &[Block])
         let answers = answers.clone();
         Arc::new(move |answer| lock(&answers).push(answer))
     };
-    let updates = Updates::new(client.clone(), post, Arc::new(AtomicU64::new(0)));
-    let installer = Installer::new("1.0.0", host.clone(), files.clone());
+    let mut updates = Updates::new(client.clone(), post, Arc::new(AtomicU64::new(0)));
+    let mut installer = Installer::new("1.0.0", host.clone(), files.clone());
+    if let Some(market) = market {
+        updates = updates.with_market(market);
+        installer = installer.with_marketplaces(vec![(MARKET.to_owned(), key(9).public())]);
+    }
     let mut manager = Manager::new(
         files,
         registry,
@@ -241,6 +260,13 @@ fn rig_blocking(installed: Installed, held: bool, wired: bool, blocks: &[Block])
         context,
         logger.clone(),
     );
+    if market.is_some() {
+        manager = manager.with_licenses(Licenses {
+            device: Arc::new(key(5)),
+            clock: clock.clone(),
+            keys: BTreeMap::from([(MARKET.to_owned(), vec![key(8).public()])]),
+        });
+    }
     if wired {
         manager = manager.with_updates(updates);
     }
@@ -1072,4 +1098,236 @@ fn a_standalone_app_s_own_plugin_updates_with_the_app_not_its_feed() {
         .install_bundled(&own, offered, false, &*rig.timers);
     rig.check();
     assert_eq!(rig.urls(), [FEED]);
+}
+
+// ---- The marketplace's revocation list (ADR 0032 §5): fetched with the checks, then applied ----
+
+const LIST: &str = "https://market.example.com/v1/revocations";
+
+/// `A` 1.0.0 with a feed, pinned to key 2 and enabled, on a core that knows the marketplace.
+fn marketed(market: &str) -> Rig {
+    let mut rig = rig_full(
+        &[(manifest(A, "1.0.0", Some(FEED)), Some(2))],
+        false,
+        true,
+        &[],
+        Some(market),
+    );
+    let calls = rig.driver.enable(A, &*rig.timers).unwrap();
+    rig.calls.extend(calls);
+    rig
+}
+
+fn list(list: &RevocationList) -> Vec<u8> {
+    serde_json::to_vec(list).unwrap()
+}
+
+/// A list revoking key 3, blocking `A` 1.0.0 and revoking license `lic_1`, all signed by the
+/// marketplace's keys.
+fn full_list() -> RevocationList {
+    RevocationList {
+        v: 1,
+        revocations: vec![revoke(&key(9), &key(3).public())],
+        blocks: vec![block(&key(9), A, "1.0.0", "malware")],
+        licenses: vec![revoke_license(&key(8), "lic_1", "refunded")],
+    }
+}
+
+/// The warnings hosts were asked to show: the fake engine's plugin also crashes, which isn't one.
+fn warned(rig: &Rig) -> Vec<(Severity, String)> {
+    (rig.notices().into_iter())
+        .filter(|(severity, _)| *severity == Severity::Warning)
+        .collect()
+}
+
+/// The list's URL among the requests, by index.
+fn list_requests(rig: &Rig) -> Vec<usize> {
+    (rig.urls().iter().enumerate())
+        .filter(|(_, url)| url.as_str() == LIST)
+        .map(|(at, _)| at)
+        .collect()
+}
+
+#[test]
+fn the_marketplace_is_market_notchonotcho_dev_unless_the_environment_names_another() {
+    assert_eq!(MARKET_URL, "https://market.notchonotcho.dev");
+    assert_eq!(MARKET_VAR, "NOTCHO_MARKET_URL");
+    assert_eq!(REVOCATIONS_LIMIT, 4 * 1024 * 1024);
+}
+
+#[test]
+fn the_list_is_fetched_anonymously_with_the_first_check_then_daily() {
+    let mut rig = marketed("https://market.example.com/");
+    rig.advance(FIRST_CHECK - Duration::from_millis(1));
+    assert!(rig.requests().is_empty());
+    rig.advance(Duration::from_millis(1));
+    assert_eq!(rig.urls(), [LIST, FEED], "a trailing slash is trimmed");
+    let request = &rig.requests()[0];
+    assert_eq!(request.method, "GET");
+    assert!(request.headers.is_empty() && request.body.is_empty());
+    assert_eq!(request.timeout, FEED_TIMEOUT);
+    assert_eq!(request.max_body, REVOCATIONS_LIMIT);
+
+    rig.respond(0, Err(HttpError::TimedOut));
+    assert!(
+        rig.warnings()
+            .contains(&format!("the marketplace's revocation list wasn't read: {LIST} couldn't be fetched: the request timed out")),
+        "{:?}",
+        rig.warnings()
+    );
+    rig.advance(CHECK_EVERY);
+    assert_eq!(list_requests(&rig), [0, 2], "tried again a day later");
+}
+
+#[test]
+fn the_list_isn_t_fetched_again_while_one_is_in_flight_nor_on_demand() {
+    let mut rig = marketed("https://market.example.com");
+    rig.check();
+    assert!(
+        list_requests(&rig).is_empty(),
+        "Check for Plugin Updates… fetches feeds only"
+    );
+    rig.advance(FIRST_CHECK);
+    rig.advance(CHECK_EVERY);
+    assert_eq!(list_requests(&rig).len(), 1, "the first is still in flight");
+}
+
+#[test]
+fn the_list_s_entries_are_applied_key_revocations_blocks_and_licenses() {
+    let mut rig = marketed("https://market.example.com");
+    rig.advance(FIRST_CHECK);
+    rig.respond(0, ok(list(&full_list())));
+    let registry = rig.driver.manager().registry();
+    assert_eq!(registry.revoked(), [key(3).public()]);
+    assert_eq!(registry.blocks(), full_list().blocks.as_slice());
+    assert_eq!(registry.revoked_licenses(), ["lic_1"]);
+    let plugins = rig.driver.manager().plugins(&[]);
+    assert!(!plugins[0].enabled && plugins[0].blocked, "{plugins:?}");
+    assert_eq!(
+        warned(&rig),
+        [(
+            Severity::Warning,
+            "disabled: the marketplace blocked this version (malware); update or uninstall it in Settings".to_owned()
+        )]
+    );
+
+    // The same list, or an older one with fewer entries, the next day changes nothing.
+    rig.calls.clear();
+    let calls = rig.driver.enable(A, &*rig.timers).unwrap();
+    rig.calls.extend(calls);
+    rig.advance(CHECK_EVERY);
+    let again = list_requests(&rig)[1];
+    let mut older = full_list();
+    older.licenses.clear();
+    rig.respond(again, ok(list(&older)));
+    assert!(warned(&rig).is_empty(), "{:?}", rig.notices());
+    assert!(
+        rig.driver.manager().plugins(&[])[0].enabled,
+        "the user's choice stands"
+    );
+    assert_eq!(
+        rig.driver.manager().registry().revoked_licenses(),
+        ["lic_1"]
+    );
+}
+
+#[test]
+fn entries_no_known_key_signed_are_dropped_and_the_rest_applied() {
+    let mut rig = marketed("https://market.example.com");
+    rig.advance(FIRST_CHECK);
+    let mut forged = full_list();
+    forged
+        .revocations
+        .insert(0, revoke(&key(4), &key(3).public()));
+    forged.blocks.insert(0, block(&key(4), A, "*", "forged"));
+    forged
+        .licenses
+        .insert(0, revoke_license(&key(4), "lic_0", "forged"));
+    rig.respond(0, ok(list(&forged)));
+    let registry = rig.driver.manager().registry();
+    assert_eq!(registry.revoked(), [key(3).public()]);
+    assert_eq!(registry.blocks(), full_list().blocks.as_slice());
+    assert_eq!(registry.revoked_licenses(), ["lic_1"]);
+}
+
+#[test]
+fn a_list_that_doesn_t_read_or_answers_an_error_is_logged_and_changes_nothing() {
+    for (answer, why) in [
+        (
+            ok("{"),
+            "the document is not valid: EOF while parsing an object at line 1 column 1",
+        ),
+        (
+            ok(r#"{"v":2}"#),
+            "the document is version 2: a newer notcho is needed to read it",
+        ),
+        (
+            ok(vec![b' '; REVOCATIONS_LIMIT + 1]),
+            "the document is too large",
+        ),
+        (
+            Ok(HttpResponse {
+                status: 503,
+                headers: Vec::new(),
+                body: Vec::new(),
+            }),
+            "https://market.example.com/v1/revocations answered HTTP 503",
+        ),
+    ] {
+        let mut rig = marketed("https://market.example.com");
+        rig.advance(FIRST_CHECK);
+        rig.respond(0, answer);
+        let warnings = rig.warnings();
+        assert!(
+            warnings.contains(&format!(
+                "the marketplace's revocation list wasn't read: {why}"
+            )),
+            "{warnings:?}"
+        );
+        assert!(rig.driver.manager().registry().blocks().is_empty());
+    }
+}
+
+#[test]
+fn the_list_follows_redirects_as_feeds_do() {
+    let mut rig = marketed("https://market.example.com");
+    rig.advance(FIRST_CHECK);
+    rig.respond(0, redirect("https://cdn.example.com/revocations.json"));
+    assert_eq!(rig.urls()[2], "https://cdn.example.com/revocations.json");
+    assert_eq!(rig.requests()[2].max_body, REVOCATIONS_LIMIT);
+    rig.respond(2, ok(list(&full_list())));
+    assert_eq!(
+        rig.driver.manager().registry().revoked_licenses(),
+        ["lic_1"]
+    );
+}
+
+#[test]
+fn a_marketplace_url_that_isn_t_https_with_a_host_name_is_logged_and_not_fetched() {
+    for market in ["http://localhost:8080", "https://10.0.0.1", "not a url"] {
+        let mut rig = marketed(market);
+        rig.advance(FIRST_CHECK);
+        assert_eq!(rig.urls(), [FEED], "{market}");
+        let wanted = format!(
+            "the marketplace's revocation list wasn't read: {market}/v1/revocations is not an https URL with a host name"
+        );
+        assert!(rig.warnings().contains(&wanted), "{:?}", rig.warnings());
+    }
+}
+
+#[test]
+fn a_guest_app_s_core_fetches_no_list() {
+    let mut rig = rig_full(&[], true, true, &[], Some("https://market.example.com"));
+    rig.advance(FIRST_CHECK);
+    assert!(rig.requests().is_empty());
+}
+
+#[test]
+fn a_list_answering_after_the_app_becomes_a_guest_is_dropped() {
+    let mut rig = marketed("https://market.example.com");
+    rig.advance(FIRST_CHECK);
+    let calls = rig.driver.hold(true, &*rig.timers);
+    rig.calls.extend(calls);
+    rig.respond(0, ok(list(&full_list())));
+    assert!(rig.driver.manager().registry().blocks().is_empty());
 }

@@ -2706,6 +2706,78 @@ mod blocked {
         assert_eq!(notices(&effects).len(), 1, "{effects:?}");
     }
 
+    /// `ID` 1.0.0, a standalone app's own plugin, running, then blocked.
+    fn own_blocked() -> Rig {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        rig.manager.updates_with_app(ID);
+        rig.launch();
+        rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        rig.pump();
+        assert!(!rig.running(ID));
+        rig
+    }
+
+    #[test]
+    fn an_app_update_bundling_a_fixed_version_of_its_own_blocked_plugin_enables_it() {
+        let mut rig = own_blocked();
+        let request = rig.ask_signed("1.0.1", 2).unwrap();
+        rig.decide(request, &[]).unwrap();
+        rig.pump();
+        assert!(rig.running(ID));
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert!(plugin.enabled && !plugin.blocked, "{plugin:?}");
+    }
+
+    #[test]
+    fn an_update_of_a_plugin_disabled_but_not_blocked_or_not_the_app_s_own_stays_disabled() {
+        // Another plugin at a blocked version: the user enables it in Settings.
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        let request = rig.ask_signed("1.0.1", 2).unwrap();
+        rig.decide(request, &[]).unwrap();
+        assert!(!rig.manager.plugins(&[])[0].enabled);
+
+        // The app's own, disabled while its version isn't blocked.
+        let mut rig = rig_own_disabled();
+        let request = rig.ask_signed("1.0.1", 2).unwrap();
+        rig.decide(request, &[]).unwrap();
+        assert!(!rig.manager.plugins(&[])[0].enabled);
+    }
+
+    fn rig_own_disabled() -> Rig {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        rig.manager.updates_with_app(ID);
+        rig.manager
+            .disable(ID, &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        rig
+    }
+
+    #[test]
+    fn a_fixed_version_that_can_t_be_enabled_is_logged_and_stays_disabled() {
+        let mut rig = own_blocked();
+        let request = rig.ask_signed("1.0.1", 2).unwrap();
+        // The install's record saves; enabling it after doesn't.
+        *lock(&rig.registry_store.fails_after) = Some(1);
+        rig.decide(request, &[]).unwrap();
+        rig.pump();
+        assert!(!rig.running(ID));
+        assert!(!rig.manager.plugins(&[])[0].enabled);
+        let errors = rig.logged(Level::Error);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.starts_with("not enabled after its fixed update:")),
+            "{errors:?}"
+        );
+    }
+
     #[test]
     fn a_block_leaves_a_guest_plugin_the_user_turned_off_alone() {
         let mut rig = rig(&[], []);

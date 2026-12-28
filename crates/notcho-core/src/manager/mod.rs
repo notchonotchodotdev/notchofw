@@ -21,7 +21,7 @@ use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 
-use crate::catalog::Block;
+use crate::catalog::{Block, RevocationList};
 use crate::feed::{FeedFile, check_download, newest};
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
@@ -43,7 +43,9 @@ use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
 use crate::signature::{PublicKey, Revocation};
-use crate::updates::{Answer, Arrived, CHECK_EVERY, FIRST_CHECK, UpdateError, Updates};
+use crate::updates::{
+    Answer, Arrived, CHECK_EVERY, FIRST_CHECK, REVOCATIONS, UpdateError, Updates,
+};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 use url::Url;
@@ -765,6 +767,9 @@ impl Manager {
         let Some((plugin, arrived)) = answered else {
             return Vec::new();
         };
+        if plugin == REVOCATIONS {
+            return self.listed(arrived, permissions, timers);
+        }
         let mut effects = Vec::new();
         let arrived = arrived.and_then(|arrived| {
             self.arrived(&plugin, arrived, wall, permissions, timers, &mut effects)
@@ -797,6 +802,56 @@ impl Manager {
         }
         effects.extend(self.round_over());
         effects
+    }
+
+    /// Applies the marketplace's revocation list that `arrived` (ADR 0032 §5): its key revocations,
+    /// version blocks and license revocations, each kept only when a key it may come from signed
+    /// it. Kept entries are never dropped, so an older list changes nothing. A list that didn't
+    /// arrive or doesn't read is logged, and the next day's check tries again.
+    fn listed(
+        &mut self,
+        arrived: Result<Arrived, UpdateError>,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Vec<Effect> {
+        let list = arrived.map_err(|e| e.message()).and_then(|arrived| {
+            let (Arrived::Feed(bytes) | Arrived::Package(_, bytes)) = arrived;
+            RevocationList::parse(&bytes).map_err(|e| e.message())
+        });
+        let list = match list {
+            Ok(list) => list,
+            Err(error) => {
+                self.revocations_failed(error);
+                return Vec::new();
+            }
+        };
+        // An entry no key it may come from signed is dropped; one whose store fails is kept by
+        // the next day's list.
+        let mut effects = Vec::new();
+        for revocation in list.revocations {
+            effects.extend(
+                self.revoke(revocation, permissions, timers)
+                    .unwrap_or_default(),
+            );
+        }
+        for block in list.blocks {
+            effects.extend(self.block(block, permissions, timers).unwrap_or_default());
+        }
+        for revocation in list.licenses {
+            let revoked = self.revoke_license(revocation, permissions, timers);
+            effects.extend(revoked.unwrap_or_default());
+        }
+        effects
+    }
+
+    fn revocations_failed(&self, error: Message) {
+        let message = Message::new("revocations-failed").arg("error", error);
+        self.logger.log(&Record {
+            level: Level::Warn,
+            plugin: None,
+            message: &l10n::english(&message),
+            fields: &[],
+        });
     }
 
     /// The notice that ends an on-demand check once nothing it waits for is left.
@@ -980,7 +1035,9 @@ impl Manager {
     }
 
     /// Completes the install `decision` answers and records it. A new plugin starts if it was
-    /// enabled (there was room); an update of an enabled one stops it and starts the new code.
+    /// enabled (there was room); an update of an enabled one stops it and starts the new code. A
+    /// standalone app's own plugin, disabled at a blocked version, is enabled by the update that
+    /// fixes it: the app's menu lists it only while disabled (spec §15.8).
     pub fn decide(
         &mut self,
         decision: PermissionDecision,
@@ -988,7 +1045,13 @@ impl Manager {
         now: Duration,
         timers: &dyn Scheduler,
     ) -> Result<(Installed, Vec<Effect>), ManagerError> {
-        let version = (self.installer.asking(decision.request_id)).map(|m| m.version().clone());
+        let asked = self.installer.asking(decision.request_id);
+        let version = asked.map(|m| m.version().clone());
+        let unblocks = (asked.map(|m| m.id().to_owned())).filter(|id| {
+            self.with_app.as_ref() == Some(id)
+                && self.registry.get(id).is_some_and(|entry| !entry.enabled)
+                && (self.installed.get(id)).is_some_and(|m| self.is_blocked(id, m))
+        });
         // The grants are stored before the code is committed, and put back if the copy fails, so
         // code and grants change together (§12.3).
         let pins = self.registry.pins();
@@ -1027,6 +1090,13 @@ impl Manager {
         // The code was just written and checked, so only a failing disk leaves the old manifest.
         let manifest = installed_manifest(&*self.files, id).map(|m| (id.to_owned(), m));
         self.installed.extend(manifest);
+        // The installer refuses a blocked version, so this one is fixed.
+        if unblocks.as_deref() == Some(id)
+            && let Err(e) = self.registry.enable(id)
+        {
+            let message = format!("not enabled after its fixed update: {e}");
+            self.log(Level::Error, id, &message);
+        }
         let enabled = self.registry.get(id).is_some_and(|entry| entry.enabled);
         let effects = if enabled {
             self.restart(id, timers)
@@ -1310,6 +1380,12 @@ impl Manager {
         }
         if let Some(updates) = self.updates.as_mut().filter(|u| u.owns(timer)) {
             updates.arm(CHECK_EVERY, timers);
+            // A guest app's core leaves the list to the app that hosts.
+            if !self.held
+                && let Err(e) = updates.fetch_revocations()
+            {
+                self.revocations_failed(e.message());
+            }
             return Some(self.check_updates(false));
         }
         let effects = self.lifecycle.on_timer(timer, timers)?;
