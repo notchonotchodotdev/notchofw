@@ -164,10 +164,10 @@ impl Listings {
             Some(os) => format!("the {os} build of {id} {version}"),
         };
         let approved = change.to == State::Approved;
-        let who = if change.actor == CHECKS_ACTOR {
-            "The automated checks"
-        } else {
-            "A reviewer"
+        let who = match change.actor.as_str() {
+            CHECKS_ACTOR => "The automated checks",
+            SIGNER_ACTOR => "The publishing step",
+            _ => "A reviewer",
         };
         let decided = if approved { "approved" } else { "rejected" };
         let then = if approved {

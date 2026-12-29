@@ -144,6 +144,8 @@ impl Listings {
             reason: None,
         };
         match self.ports.store.insert_build(&build).await {
+            // shortcut: the kept file stays in quarantine (identical bytes share its path, so
+            // deleting it could lose another upload's); sweep unnamed ones once blobs are on R2.
             Err(StoreError::Conflict) => return Err(Error::BuildExists),
             other => other?,
         }

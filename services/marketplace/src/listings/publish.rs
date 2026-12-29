@@ -7,7 +7,8 @@
 //! hash, size and path, by [`SIGNER_ACTOR`]. Then each `approved` app build whose version is
 //! published: one that bundles another package than the countersigned one is rejected; the rest
 //! are copied to `a/<id>/<version>/<os>/<file>` and published. A build whose version was pulled
-//! is rejected rather than waited on.
+//! is rejected rather than waited on, and so is a version or build whose quarantined file is
+//! gone; a blob store that is down leaves it `approved` for the next run.
 
 use std::io::{Cursor, Write};
 
@@ -16,7 +17,7 @@ use notcho_core::signature::{self, SignatureFile};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
-use super::checks::{tally, unbundled};
+use super::checks::{MISSING, tally, unbundled};
 use super::*;
 use crate::listings::store::Published;
 
@@ -26,9 +27,9 @@ const SIGNATURE: &str = "notcho.sig";
 
 impl Listings {
     /// Countersigns and publishes every `approved` version, then publishes every `approved` build
-    /// whose version is published, oldest first; how many it moved. One that fails (its file
-    /// can't be read, or the signer is down) stays `approved` for the next run, and the first such
-    /// failure is returned once the rest ran.
+    /// whose version is published, oldest first; how many it moved. One that fails (the blob
+    /// store or the signer is down, or its file isn't a package) stays `approved` for the next
+    /// run, and the first such failure is returned once the rest ran.
     pub async fn run_publish(&self) -> Result<usize> {
         let mut moved = 0;
         let mut failure = None;
@@ -46,7 +47,9 @@ impl Listings {
     }
 
     async fn publish_version(&self, version: &ListingVersion) -> Result<bool> {
-        let bytes = self.quarantined(&version.blob).await?;
+        let Some(bytes) = self.ports.blobs.get(&version.blob).await? else {
+            return self.gone(&version.listing_id, &version.version, None).await;
+        };
         let unusable = |why: String| {
             let name = format!("{} {}", version.listing_id, version.version);
             accounts::Error::Internal(format!("{name} can't be countersigned: {why}"))
@@ -113,7 +116,11 @@ impl Listings {
         if self.blocked(&build.listing_id, &build.version).await? {
             return Ok(false);
         }
-        let bytes = self.quarantined(&build.blob).await?;
+        let Some(bytes) = self.ports.blobs.get(&build.blob).await? else {
+            return self
+                .gone(&build.listing_id, &build.version, Some(&build.os))
+                .await;
+        };
         if let Some(why) = unbundled(&bytes, &version) {
             change.to = State::Rejected;
             change.reason = Some(format!(
@@ -132,6 +139,27 @@ impl Listings {
             blob,
         };
         Ok(self.ports.store.publish(&change, &file).await?)
+    }
+
+    /// Rejects an approved upload whose quarantined file is gone, and mails its developer, rather
+    /// than fail on it every run (NOT-550).
+    async fn gone(&self, listing: &str, version: &str, os: Option<&str>) -> Result<bool> {
+        let change = Move {
+            listing_id: listing.to_owned(),
+            version: version.to_owned(),
+            os: os.map(str::to_owned),
+            from: State::Approved,
+            to: State::Rejected,
+            actor: SIGNER_ACTOR.to_owned(),
+            reason: Some(MISSING.to_owned()),
+            at: self.ports.clock.now(),
+        };
+        let owner = self.owner_email(listing).await?;
+        let moved = self.ports.store.transition(&change, None).await?;
+        if moved {
+            self.notify(owner.as_deref(), &change).await;
+        }
+        Ok(moved)
     }
 }
 

@@ -112,7 +112,7 @@ describe("notcho publish", () => {
     expect(command.flags).toEqual({
       "--listing": "first create the listing, or replace its metadata, from notcho.json and package.json's marketplace section",
       "--wait":
-        "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
+        "wait until review of the version and its builds is over and show their final states; once the version is published, re-sign your update feed for the countersigned package and upload it",
       "--feed":
         "upload nothing: re-sign the update feed for this version's countersigned package, or for the published version given after it (e.g. --feed 1.2.0, to drop a pulled version), and upload it (a feed expires after 30 days)",
     });
@@ -415,10 +415,96 @@ describe("notcho publish", () => {
     });
 
     it("waits after the builds are uploaded", async () => {
-      const fake = published({ answers: [NOT_FOUND, PENDING, json(201, { state: "pending" }), PUBLISHED, NO_CONTENT] });
+      const built = json(200, { state: "published", url: URL, sha256: SHA, builds: [{ os: "macos", state: "published" }] });
+      const fake = published({ answers: [NOT_FOUND, PENDING, json(201, { state: "pending" }), built, NO_CONTENT] });
       fake.files.set(DMG, new Uint8Array([1]));
       expect((await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.ok);
       expect(fake.requests.map((call) => call.method)).toEqual(["GET", "POST", "PUT", "GET", "PUT"]);
+    });
+
+    describe("with builds", () => {
+      const withBuilds = (state: string, builds: unknown[]) => json(200, { state, url: URL, sha256: SHA, builds });
+      /** Builds uploaded for a version published already, then `polls`. */
+      function uploadedBuilds(polls: HttpResponse[], built = "pending") {
+        const fake = published({ answers: [PUBLISHED, json(201, { state: built }), ...polls, NO_CONTENT] });
+        fake.files.set(DMG, new Uint8Array([1]));
+        return fake;
+      }
+
+      it("waits until each build uploaded leaves review, printing each state it reaches", async () => {
+        const fake = uploadedBuilds([
+          withBuilds("published", [{ os: "macos", state: "in_review" }]),
+          // Another system's build, and a version view without builds, change nothing.
+          withBuilds("published", [
+            { os: "windows", state: "rejected" },
+            { os: "macos", state: "approved" },
+          ]),
+          json(200, { state: "published", url: URL, sha256: SHA }),
+          // A state it reached already isn't printed again.
+          withBuilds("published", [{ os: "macos", state: "approved" }]),
+          withBuilds("published", [{ os: "macos", state: "published" }]),
+        ]);
+        const { code, waits } = await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"]);
+        expect(code).toBe(EXIT.ok);
+        expect(waits).toEqual([30_000, 30_000, 30_000, 30_000, 30_000]);
+        expect(fake.out.slice(3, 7)).toEqual([
+          "Waiting for review (Ctrl-C to stop)…",
+          "the macos build Focus.dmg: in_review",
+          "the macos build Focus.dmg: approved",
+          "the macos build Focus.dmg: published",
+        ]);
+        // The version was published already: its feed is re-signed as before.
+        expect(fake.requests.at(-1)?.url).toBe(feedPath);
+        expect(fake.err).toEqual([]);
+      });
+
+      it("fails when review rejects a build, once the version's feed is uploaded", async () => {
+        const fake = uploadedBuilds([withBuilds("published", [{ os: "macos", state: "rejected" }])]);
+        expect((await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.failure);
+        expect(fake.out.at(-1)).toBe(`uploaded the update feed of ${ID} 1.0.0, re-signed for the countersigned package`);
+        expect(fake.err).toEqual(["notcho publish: the macos build Focus.dmg is rejected"]);
+      });
+
+      it("says why the feed failed before a rejected build", async () => {
+        const fake = published({
+          answers: [PUBLISHED, json(201, { state: "pending" }), withBuilds("published", [{ os: "macos", state: "rejected" }])],
+          refuse: "notcho: no signing key\n",
+        });
+        fake.files.set(DMG, new Uint8Array([1]));
+        expect((await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.failure);
+        expect(fake.err).toEqual(["notcho publish: no signing key"]);
+      });
+
+      it("doesn't wait for a build already out of review", async () => {
+        const fake = uploadedBuilds([], "rejected");
+        const { code, waits } = await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"]);
+        expect(code).toBe(EXIT.failure);
+        expect(waits).toEqual([]);
+        expect(fake.err).toEqual(["notcho publish: the macos build Focus.dmg is rejected"]);
+      });
+
+      it("fails without the feed when the version isn't published", async () => {
+        const fake = world({
+          files: { [DMG]: new Uint8Array([1]) },
+          answers: [NOT_FOUND, PENDING, json(201, { state: "pending" }), withBuilds("rejected", [{ os: "macos", state: "pending" }])],
+        });
+        expect((await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.failure);
+        expect(fake.downloads).toEqual([]);
+      });
+
+      it("stops on Ctrl-C while a build is in review", async () => {
+        const fake = uploadedBuilds([]);
+        const running = publishCommand(fake.ports).run({
+          project: cwd,
+          projects: [cwd],
+          flags: new Set(["--wait"]),
+          operands: ["macos=dist/Focus.dmg"],
+        });
+        while (fake.timers.size === 0) await new Promise((resolve) => setImmediate(resolve));
+        fake.interrupt();
+        expect(await running).toBe(3);
+        expect(fake.err).toEqual([`notcho publish: stopped waiting; ${ID} 1.0.0 or its builds are still in review`]);
+      });
     });
 
     it("stops when a poll fails", async () => {
@@ -437,7 +523,7 @@ describe("notcho publish", () => {
       expect(await running).toBe(3);
       expect(fake.timers.size).toBe(0);
       expect(fake.requests).toHaveLength(1);
-      expect(fake.err).toEqual([`notcho publish: stopped waiting; ${ID} 1.0.0 is still in review`]);
+      expect(fake.err).toEqual([`notcho publish: stopped waiting; ${ID} 1.0.0 or its builds are still in review`]);
     });
   });
 

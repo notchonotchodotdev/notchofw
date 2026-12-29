@@ -100,7 +100,7 @@ export function publishCommand(ports: Ports): Command {
     flags: {
       [LISTING]: "first create the listing, or replace its metadata, from notcho.json and package.json's marketplace section",
       [WAIT]:
-        "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
+        "wait until review of the version and its builds is over and show their final states; once the version is published, re-sign your update feed for the countersigned package and upload it",
       [FEED]:
         "upload nothing: re-sign the update feed for this version's countersigned package, or for the published version given after it (e.g. --feed 1.2.0, to drop a pulled version), and upload it (a feed expires after 30 days)",
     },
@@ -192,6 +192,8 @@ export function publishCommand(ports: Ports): Command {
       ports.out(
         already ? `${label} is uploaded already (${uploaded.state}): uploading its builds only` : `uploaded ${label}: ${uploaded.state}`,
       );
+      // The state of each build uploaded, by system: `--wait` waits for them too.
+      const waiting = new Map<string, { file: string; state: string }>();
       for (const build of builds) {
         const file = basename(build.path);
         const bytes = ports.readBytes(build.path) as Uint8Array;
@@ -200,24 +202,34 @@ export function publishCommand(ports: Ports): Command {
         const built = stateOf(await call(ports, "PUT", url, { bytes, type: "application/octet-stream" }, token));
         if ("error" in built) return fail(built.error);
         ports.out(`uploaded the ${build.os} build ${file}: ${built.state}`);
+        waiting.set(build.os, { file, state: built.state });
       }
       if (!flags.has(WAIT)) return EXIT.ok;
 
       let { state, json } = uploaded;
-      if (IN_REVIEW.has(state)) ports.out("Waiting for review (Ctrl-C to stop)…");
+      const inReview = () => IN_REVIEW.has(state) || [...waiting.values()].some((build) => IN_REVIEW.has(build.state));
+      if (inReview()) ports.out("Waiting for review (Ctrl-C to stop)…");
       const wait = waits(ports);
-      while (IN_REVIEW.has(state)) {
+      while (inReview()) {
         if (!(await wait(POLL_MS))) {
-          ports.err(`notcho publish: stopped waiting; ${label} is still in review`);
+          ports.err(`notcho publish: stopped waiting; ${label} or its builds are still in review`);
           return STILL_IN_REVIEW;
         }
         const polled = stateOf(await call(ports, "GET", `${path}/versions/${version}`, undefined, token));
         if ("error" in polled) return fail(polled.error);
         if (polled.state !== state) ports.out(`${label}: ${polled.state}`);
         ({ state, json } = polled);
+        for (const { os, state: now } of (json.builds ?? []) as { os: string; state: string }[]) {
+          const build = waiting.get(os);
+          if (build === undefined || build.state === now) continue;
+          ports.out(`the ${os} build ${build.file}: ${now}`);
+          build.state = now;
+        }
       }
       if (state !== "published") return EXIT.failure;
-      return feedDone(await resignFeed(ports, { native: native.path, project, path, label, token, saveAs }, json));
+      const fed = feedDone(await resignFeed(ports, { native: native.path, project, path, label, token, saveAs }, json));
+      const [os, build] = [...waiting].find(([, build]) => build.state !== "published") ?? [];
+      return fed === EXIT.ok && build !== undefined ? fail(`the ${os} build ${build.file} is ${build.state}`) : fed;
     },
   };
 }

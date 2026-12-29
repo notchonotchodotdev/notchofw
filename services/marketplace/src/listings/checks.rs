@@ -288,10 +288,9 @@ impl Listings {
     /// check failed, in review otherwise.
     /// Rejects an upload whose quarantined file is gone, rather than fail on it every run.
     async fn missing(&self, listing: &str, version: &str, os: Option<&str>) -> Result<bool> {
-        let why = "the uploaded file is missing; upload it again";
         let report = Report {
             rules: RULES,
-            checks: vec![result("file", Outcome::Fail, why)],
+            checks: vec![result("file", Outcome::Fail, MISSING)],
             diff: None,
             code_diff: None,
         };
@@ -335,6 +334,9 @@ impl Listings {
         Ok(moved)
     }
 }
+
+/// Why an upload whose quarantined file is gone is rejected.
+pub(super) const MISSING: &str = "the uploaded file is missing; upload it again";
 
 /// Counts a check run's move, or keeps its failure if it is the first.
 pub(super) fn tally(checked: Result<bool>, moved: &mut usize, failure: &mut Option<Error>) {

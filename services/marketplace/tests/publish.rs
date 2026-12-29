@@ -244,19 +244,11 @@ async fn a_signer_that_is_down_leaves_the_version_approved_for_the_next_run() {
 #[tokio::test]
 async fn one_failure_doesnt_hold_back_the_rest() {
     let (world, ada, rex) = listed().await;
-    approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
+    // 1.0.0's file can't be countersigned.
+    approved_file(&world, "1.0.0", b"not a zip").await;
     approved(&world, &ada, &rex, &signed(ID, "1.1.0", &key(1))).await;
-    // 1.0.0's file is gone from quarantine.
-    let blob = world
-        .store
-        .version(ID, "1.0.0")
-        .await
-        .unwrap()
-        .unwrap()
-        .blob;
-    world.blobs.files.lock().unwrap().remove(&blob);
     let error = world.listings.run_publish().await.unwrap_err();
-    assert_eq!(internal(&error), format!("{blob} is missing"));
+    assert!(internal(&error).starts_with(&format!("{ID} 1.0.0 can't be countersigned: ")));
     assert_eq!(mine(&world, &ada, "1.0.0").await.state, State::Approved);
     assert_eq!(mine(&world, &ada, "1.1.0").await.state, State::Published);
 }
@@ -461,17 +453,118 @@ async fn an_approved_build_of_a_pulled_version_is_rejected() {
 }
 
 #[tokio::test]
-async fn a_build_whose_file_is_gone_stays_approved() {
+async fn an_approved_upload_whose_file_is_gone_is_rejected_and_mailed() {
     let (world, ada, rex) = listed().await;
     approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
     approved_build(&world, &ada, &rex, "Focus.dmg", b"a disk image").await;
+    let package = world
+        .store
+        .version(ID, "1.0.0")
+        .await
+        .unwrap()
+        .unwrap()
+        .blob;
+    world.blobs.files.lock().unwrap().remove(&package);
+    world.mailer.notices.lock().unwrap().clear();
+    // The version is rejected, then its build with it.
+    assert_eq!(world.listings.run_publish().await.unwrap(), 2);
+    let rejected = mine(&world, &ada, "1.0.0").await;
+    assert_eq!((rejected.state, rejected.url), (State::Rejected, None));
+    assert_eq!(
+        rejected.review.unwrap().reason.as_deref(),
+        Some("the uploaded file is missing; upload it again")
+    );
+    let built = &rejected.builds[0];
+    assert_eq!(built.state, State::Rejected);
+    assert_eq!(
+        built.review.as_ref().unwrap().reason.as_deref(),
+        Some("its version is rejected")
+    );
+    // Rejected, neither is read again.
+    assert_eq!(world.listings.run_publish().await.unwrap(), 0);
+    let log = world.store.log(ID, "1.0.0").await.unwrap();
+    assert_eq!(log.last().unwrap().actor, SIGNER_ACTOR);
+    let notices = world.mailer.notices.lock().unwrap().clone();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        (
+            notices[0].0.as_str(),
+            notices[0].1.as_str(),
+            notices[0].2.as_str()
+        ),
+        (
+            "ada@example.com",
+            "com.example.focus 1.0.0 was rejected",
+            "The publishing step rejected com.example.focus 1.0.0 on the notcho marketplace.\n\n\
+             Why: the uploaded file is missing; upload it again"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_lost_rejection_of_a_missing_file_mails_nothing() {
+    let store = Arc::new(MemoryStore::default());
+    let (world, ada, rex) = listed_in(World::with_store(store.clone())).await;
+    approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
+    let package = world
+        .store
+        .version(ID, "1.0.0")
+        .await
+        .unwrap()
+        .unwrap()
+        .blob;
+    world.blobs.files.lock().unwrap().remove(&package);
+    world.mailer.notices.lock().unwrap().clear();
+    // Another instance rejected it first.
+    store.lose_races.store(true, Ordering::SeqCst);
+    assert_eq!(world.listings.run_publish().await.unwrap(), 0);
+    assert!(world.mailer.notices.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_approved_build_whose_file_is_gone_is_rejected_and_mailed() {
+    let (world, ada, rex) = listed().await;
+    approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
+    world.listings.run_publish().await.unwrap();
+    approved_build(&world, &ada, &rex, "Focus.dmg", b"a disk image").await;
     let blob = world.store.builds(ID).await.unwrap()[0].blob.clone();
     world.blobs.files.lock().unwrap().remove(&blob);
-    let error = world.listings.run_publish().await.unwrap_err();
-    assert_eq!(internal(&error), format!("{blob} is missing"));
+    world.mailer.notices.lock().unwrap().clear();
+    assert_eq!(world.listings.run_publish().await.unwrap(), 1);
     let view = mine(&world, &ada, "1.0.0").await;
     assert_eq!(view.state, State::Published);
-    assert_eq!(view.builds[0].state, State::Approved);
+    let built = &view.builds[0];
+    assert_eq!((built.state, built.url.as_deref()), (State::Rejected, None));
+    assert_eq!(
+        built.review.as_ref().unwrap().reason.as_deref(),
+        Some("the uploaded file is missing; upload it again")
+    );
+    let notices = world.mailer.notices.lock().unwrap().clone();
+    assert_eq!(
+        notices[0].1,
+        "the macos build of com.example.focus 1.0.0 was rejected"
+    );
+    assert_eq!(world.listings.run_publish().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_approved_upload_stays_approved_while_the_blob_store_is_down() {
+    let (world, ada, rex) = listed().await;
+    approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
+    world.blobs.down.store(true, Ordering::SeqCst);
+    assert!(world.listings.run_publish().await.is_err());
+    assert_eq!(mine(&world, &ada, "1.0.0").await.state, State::Approved);
+    world.blobs.down.store(false, Ordering::SeqCst);
+    world.listings.run_publish().await.unwrap();
+    approved_build(&world, &ada, &rex, "Focus.dmg", b"a disk image").await;
+    world.blobs.down.store(true, Ordering::SeqCst);
+    assert!(world.listings.run_publish().await.is_err());
+    world.blobs.down.store(false, Ordering::SeqCst);
+    assert_eq!(
+        mine(&world, &ada, "1.0.0").await.builds[0].state,
+        State::Approved
+    );
+    assert_eq!(world.listings.run_publish().await.unwrap(), 1);
 }
 
 // The signed catalog.
