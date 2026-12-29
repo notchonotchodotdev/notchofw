@@ -110,7 +110,7 @@ impl Listings {
             state => {
                 change.to = State::Rejected;
                 change.reason = Some(format!("its version is {}", state.as_str()));
-                return Ok(self.ports.store.transition(&change, None).await?);
+                return self.reject(&change).await;
             }
         }
         if self.blocked(&build.listing_id, &build.version).await? {
@@ -126,7 +126,7 @@ impl Listings {
             change.reason = Some(format!(
                 "bundle: {why}; build the app again with the published package"
             ));
-            return Ok(self.ports.store.transition(&change, None).await?);
+            return self.reject(&change).await;
         }
         let blob = format!(
             "a/{}/{}/{}/{}",
@@ -141,8 +141,8 @@ impl Listings {
         Ok(self.ports.store.publish(&change, &file).await?)
     }
 
-    /// Rejects an approved upload whose quarantined file is gone, and mails its developer, rather
-    /// than fail on it every run (NOT-550).
+    /// Rejects an approved upload whose quarantined file is gone, rather than fail on it every
+    /// run (NOT-550).
     async fn gone(&self, listing: &str, version: &str, os: Option<&str>) -> Result<bool> {
         let change = Move {
             listing_id: listing.to_owned(),
@@ -154,10 +154,16 @@ impl Listings {
             reason: Some(MISSING.to_owned()),
             at: self.ports.clock.now(),
         };
-        let owner = self.owner_email(listing).await?;
-        let moved = self.ports.store.transition(&change, None).await?;
+        self.reject(&change).await
+    }
+
+    /// Makes the publishing step's rejection `change` and, once it moved (not when another
+    /// instance moved it first), mails the developer why (NOT-553).
+    async fn reject(&self, change: &Move) -> Result<bool> {
+        let owner = self.owner_email(&change.listing_id).await?;
+        let moved = self.ports.store.transition(change, None).await?;
         if moved {
-            self.notify(owner.as_deref(), &change).await;
+            self.notify(owner.as_deref(), change).await;
         }
         Ok(moved)
     }

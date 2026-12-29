@@ -284,8 +284,6 @@ impl Listings {
         }
     }
 
-    /// Moves the version (or its build for `os`) on from `pending` with `report`: rejected if a
-    /// check failed, in review otherwise.
     /// Rejects an upload whose quarantined file is gone, rather than fail on it every run.
     async fn missing(&self, listing: &str, version: &str, os: Option<&str>) -> Result<bool> {
         let report = Report {
@@ -297,6 +295,8 @@ impl Listings {
         self.conclude(listing, version, os, &report).await
     }
 
+    /// Moves the version (or its build for `os`) on from `pending` with `report`: rejected if a
+    /// check failed, in review otherwise.
     async fn conclude(
         &self,
         listing: &str,

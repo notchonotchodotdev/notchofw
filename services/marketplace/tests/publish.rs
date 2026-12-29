@@ -379,6 +379,7 @@ async fn a_build_bundling_the_uploaded_package_is_rejected_once_countersigned() 
     approved(&world, &ada, &rex, &uploaded).await;
     // Built before the version was published, so with the package as uploaded.
     approved_build(&world, &ada, &rex, "Focus.zip", &app_zip(&uploaded)).await;
+    world.mailer.notices.lock().unwrap().clear();
     // The version is published first, then its build is checked against the countersigned package.
     assert_eq!(world.listings.run_publish().await.unwrap(), 2);
     let view = mine(&world, &ada, "1.0.0").await;
@@ -390,9 +391,28 @@ async fn a_build_bundling_the_uploaded_package_is_rejected_once_countersigned() 
          app again with the published package",
         view.sha256
     );
-    assert_eq!(built.review.as_ref().unwrap().reason, Some(why));
+    assert_eq!(built.review.as_ref().unwrap().reason, Some(why.clone()));
     let log = world.store.log(ID, "1.0.0").await.unwrap();
     assert_eq!(log.last().unwrap().actor, SIGNER_ACTOR);
+    // Its developer hears why (NOT-553).
+    let notices = world.mailer.notices.lock().unwrap().clone();
+    let rejected = notices.last().unwrap();
+    assert_eq!(
+        (
+            rejected.0.as_str(),
+            rejected.1.as_str(),
+            rejected.2.as_str()
+        ),
+        (
+            "ada@example.com",
+            "the macos build of com.example.focus 1.0.0 was rejected",
+            format!(
+                "The publishing step rejected the macos build of com.example.focus 1.0.0 on the \
+                 notcho marketplace.\n\nWhy: {why}"
+            )
+            .as_str()
+        )
+    );
 }
 
 #[tokio::test]
@@ -439,6 +459,7 @@ async fn an_approved_build_of_a_pulled_version_is_rejected() {
         at: 1,
     };
     assert!(world.store.transition(&pulled, None).await.unwrap());
+    world.mailer.notices.lock().unwrap().clear();
     assert_eq!(world.listings.run_publish().await.unwrap(), 1);
     let built = &mine(&world, &ada, "1.0.0").await.builds[0];
     assert_eq!((built.state, built.url.as_deref()), (State::Rejected, None));
@@ -448,8 +469,17 @@ async fn an_approved_build_of_a_pulled_version_is_rejected() {
     );
     let log = world.store.log(ID, "1.0.0").await.unwrap();
     assert_eq!(log.last().unwrap().actor, SIGNER_ACTOR);
-    // Rejected, it isn't read again.
+    // Its developer hears why (NOT-553).
+    let notices = world.mailer.notices.lock().unwrap().clone();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0].1,
+        "the macos build of com.example.focus 1.0.0 was rejected"
+    );
+    assert!(notices[0].2.ends_with("Why: its version is pulled"));
+    // Rejected, it isn't read again, nor mailed again.
     assert_eq!(world.listings.run_publish().await.unwrap(), 0);
+    assert_eq!(world.mailer.notices.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -484,8 +514,14 @@ async fn an_approved_upload_whose_file_is_gone_is_rejected_and_mailed() {
     assert_eq!(world.listings.run_publish().await.unwrap(), 0);
     let log = world.store.log(ID, "1.0.0").await.unwrap();
     assert_eq!(log.last().unwrap().actor, SIGNER_ACTOR);
+    // The developer hears of each (NOT-553).
     let notices = world.mailer.notices.lock().unwrap().clone();
-    assert_eq!(notices.len(), 1);
+    assert_eq!(notices.len(), 2);
+    assert_eq!(
+        notices[1].1,
+        "the macos build of com.example.focus 1.0.0 was rejected"
+    );
+    assert!(notices[1].2.ends_with("Why: its version is rejected"));
     assert_eq!(
         (
             notices[0].0.as_str(),
