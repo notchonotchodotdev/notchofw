@@ -94,8 +94,15 @@ impl Marketplace {
     }
 
     /// What the device page shows of the request user code `user_code` names while it waits:
-    /// its age in seconds and its scopes (RFC 8628 §5.4).
-    pub async fn device_request(&self, user_code: &str) -> Result<Option<(i64, Vec<String>)>> {
+    /// its age in seconds and its scopes (RFC 8628 §5.4). Each lookup by `principal` from `ip`
+    /// counts, found or not; `RateLimited` past the limit.
+    pub async fn device_request(
+        &self,
+        principal: &Principal,
+        ip: &str,
+        user_code: &str,
+    ) -> Result<Option<(i64, Vec<String>)>> {
+        self.limit_lookup(principal, ip).await?;
         let grant = self.waiting_device(user_code).await?;
         let started = |g: &DeviceGrant| g.expires_at - DEVICE_SECONDS;
         Ok(grant.map(|g| (self.now() - started(&g), g.scopes)))

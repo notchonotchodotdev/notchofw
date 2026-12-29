@@ -1206,3 +1206,30 @@ async fn signing_in_never_returns_off_the_site() {
     assert_eq!(posted.status, StatusCode::SEE_OTHER);
     assert_eq!(posted.cookie("__Host-back"), None);
 }
+
+#[tokio::test]
+async fn the_device_page_shows_an_account_20_requests_an_hour() {
+    let web = Web::new();
+    let started = web
+        .world
+        .market
+        .start_device("notcho-cli", "publish:*", support::IP)
+        .await
+        .unwrap();
+    let cookie = web.signed_in("ada@example.com").await;
+    let link = format!("/device?code={}", started.user_code);
+    let typed = [("user_code", started.user_code.as_str())];
+    // The link and the typed code each look a code up; the bare page doesn't.
+    for _ in 0..10 {
+        assert!(web.get(&link, &cookie).await.has("publish:*"));
+        assert!(web.post("/device", &cookie, &typed).await.has("publish:*"));
+        assert_eq!(web.get("/device", &cookie).await.status, StatusCode::OK);
+    }
+    for limited in [
+        web.get(&link, &cookie).await,
+        web.post("/device", &cookie, &typed).await,
+    ] {
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(!limited.has("publish:*"));
+    }
+}

@@ -130,7 +130,9 @@ impl Listings {
     /// The revocation list's blocks and unblocks, oldest first: every block not lifted, and the
     /// unblock its lift stored of each lifted one. Reminds the reviewers, once, of each overdue
     /// block: hosts fetch the list, which is built again once it changed or is an hour old, so the
-    /// reminder needs no scheduler.
+    /// reminder needs no scheduler. Not kept here: its one caller, through
+    /// [`Listings::revocations`], is `Payments::revocations`, which keeps the whole list it built by
+    /// the store's generation (NOT-552).
     pub(super) async fn block_entries(&self) -> Result<(Vec<Block>, Vec<Unblock>)> {
         let (mut blocks, mut unblocks) = (Vec::new(), Vec::new());
         for view in self.blocks_of(None).await? {

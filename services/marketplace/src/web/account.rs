@@ -176,12 +176,13 @@ fn ago(age: i64) -> String {
 /// out at once.
 pub(super) async fn device_page(
     State(town): Town,
-    Session(_): Session,
+    Session(principal): Session,
+    ClientIp(ip): ClientIp,
     Q(query): Q<DeviceQuery>,
 ) -> Result<Response, Failure> {
     let market = town.listings().market();
     let request = match query.code.as_deref() {
-        Some(code) => market.device_request(code).await?,
+        Some(code) => market.device_request(&principal, &ip, code).await?,
         None => None,
     };
     let about = request.map_or_else(String::new, |(age, scopes)| {
@@ -205,8 +206,14 @@ pub(super) async fn device_page(
 
 /// The device page's second step: the typed code's request, its scopes and age, to approve with a
 /// TOTP code or deny.
-async fn device_request_page(town: &Community, user_code: &str) -> Result<Response, Failure> {
-    let request = town.listings().market().device_request(user_code).await?;
+async fn device_request_page(
+    town: &Community,
+    principal: &Principal,
+    ip: &str,
+    user_code: &str,
+) -> Result<Response, Failure> {
+    let market = town.listings().market();
+    let request = market.device_request(principal, ip, user_code).await?;
     let (age, scopes) = request.ok_or(accounts::Error::InvalidToken)?;
     let main = format!(
         "<h1>Sign in notcho login</h1>\n\
@@ -236,10 +243,11 @@ pub(super) struct DecideForm {
 pub(super) async fn decide_device(
     State(town): Town,
     Session(principal): Session,
+    ClientIp(ip): ClientIp,
     F(form): F<DecideForm>,
 ) -> Result<Response, Failure> {
     let approve = match form.decision.as_deref() {
-        None => return device_request_page(&town, &form.user_code).await,
+        None => return device_request_page(&town, &principal, &ip, &form.user_code).await,
         Some("approve") => true,
         Some("deny") => false,
         _ => return Err(invalid("decision", "approve or deny")),

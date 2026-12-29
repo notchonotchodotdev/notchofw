@@ -32,6 +32,12 @@ const DEACTIVATION_WINDOW: i64 = 30 * 86_400;
 /// Buy… or Restore Purchase… (20 each) fit.
 const REFRESHES: u32 = 60;
 const REFRESH_WINDOW: i64 = 3600;
+/// Device page lookups of a user code per account, and per connecting IP, an hour (NOT-552): a
+/// sign-in looks its code up twice (the link, then the typed code), so a developer has room, but
+/// nobody can probe codes for the scopes of others' requests.
+const LOOKUPS_PER_ACCOUNT: u32 = 20;
+const LOOKUPS_PER_IP: u32 = 60;
+const LOOKUP_WINDOW: i64 = 3600;
 
 /// What a per-IP limit counts `ip` as: an IPv6 client by its /64, which one host or home is
 /// given whole (NOT-543); anything else as it is.
@@ -133,6 +139,23 @@ impl Marketplace {
     pub async fn count_refresh(&self, device: &str) -> Result<()> {
         self.limit(&format!("refresh:{device}"), REFRESHES, REFRESH_WINDOW)
             .await
+    }
+
+    /// Counts a device page lookup of a user code by `principal`'s account from `ip`: the IP
+    /// first, as for links.
+    pub(super) async fn limit_lookup(&self, principal: &Principal, ip: &str) -> Result<()> {
+        self.limit(
+            &format!("lookup-ip:{}", network(ip)),
+            LOOKUPS_PER_IP,
+            LOOKUP_WINDOW,
+        )
+        .await?;
+        self.limit(
+            &format!("lookup:{}", principal.account.id),
+            LOOKUPS_PER_ACCOUNT,
+            LOOKUP_WINDOW,
+        )
+        .await
     }
 
     /// Deletes the sign-in links, states, challenges, device grants and sessions that expired, and

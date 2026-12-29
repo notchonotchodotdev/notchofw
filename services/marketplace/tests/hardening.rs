@@ -166,6 +166,70 @@ async fn an_ip_starts_30_github_sign_ins_an_hour() {
     world.market.github_sign_in_url(IP).await.unwrap();
 }
 
+// Device code lookups (NOT-552): a signed-in user can't probe user codes for others' requests.
+
+#[tokio::test]
+async fn an_account_looks_up_20_device_codes_an_hour() {
+    let world = World::new();
+    let started = (world.market)
+        .start_device("notcho-cli", "publish:*", IP)
+        .await
+        .unwrap();
+    let ada = world
+        .principal(&world.session("ada@example.com").await)
+        .await;
+    let look = |principal, ip: &'static str, code: &str| {
+        let code = code.to_owned();
+        let market = &world.market;
+        async move { market.device_request(principal, ip, &code).await }
+    };
+    // Every lookup counts, of a code that names a request or not.
+    for n in 0..19 {
+        let ip = if n % 2 == 0 { IP } else { "192.0.2.2" };
+        assert_eq!(look(&ada, ip, "ABCD-EFGH").await, Ok(None));
+    }
+    assert!(look(&ada, IP, &started.user_code).await.unwrap().is_some());
+    // Past the limit even a real code's request isn't shown.
+    assert_eq!(
+        look(&ada, "192.0.2.3", &started.user_code).await,
+        Err(Error::RateLimited)
+    );
+    // Another account isn't held back, and the hour ends.
+    let bea = world
+        .principal(&world.session("bea@example.com").await)
+        .await;
+    assert!(look(&bea, IP, &started.user_code).await.unwrap().is_some());
+    world.clock.advance(3600);
+    assert_eq!(look(&ada, IP, "ABCD-EFGH").await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_network_looks_up_60_device_codes_an_hour() {
+    let world = World::new();
+    let mut accounts = Vec::new();
+    for n in 0..4 {
+        let session = world.session(&format!("user{n}@example.com")).await;
+        accounts.push(world.principal(&session).await);
+    }
+    // Three accounts on one /64 use up its lookups between them.
+    for n in 0..60 {
+        let ip = format!("2001:db8:0:1::{n:x}");
+        let who = &accounts[n / 20];
+        let found = world.market.device_request(who, &ip, "ABCD-EFGH").await;
+        assert_eq!(found, Ok(None));
+    }
+    let market = &world.market;
+    let fourth = |ip: &'static str| market.device_request(&accounts[3], ip, "ABCD-EFGH");
+    assert_eq!(
+        fourth("2001:db8:0:1:ffff:ffff:ffff:ffff").await,
+        Err(Error::RateLimited)
+    );
+    // A refused network didn't use up the account's lookups.
+    assert_eq!(fourth("2001:db8:0:2::1").await, Ok(None));
+    world.clock.advance(3600);
+    assert_eq!(fourth("2001:db8:0:1::1").await, Ok(None));
+}
+
 // TOTP.
 
 #[tokio::test]
