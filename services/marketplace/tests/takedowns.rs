@@ -134,6 +134,7 @@ impl Desk {
     fn pull(&self, why: &str) -> PullInput {
         PullInput {
             reason: why.to_owned(),
+            code: None,
         }
     }
 }
@@ -674,11 +675,27 @@ async fn the_developer_pulls_a_version_and_the_catalog_falls_back() {
 }
 
 #[tokio::test]
-async fn a_reviewer_pulls_another_accounts_version() {
+async fn a_reviewer_pulls_another_accounts_version_with_a_fresh_code() {
     let d = desk(&["1.0.0"]).await;
+    // As strong as a block, so it takes a fresh TOTP code like one (NOT-551).
+    for code in [None, Some("000000".to_owned())] {
+        let why = PullInput {
+            code,
+            ..d.pull("malware")
+        };
+        let pulled = d.world.listings.pull(&d.sam, ID, "1.0.0", &why).await;
+        assert_eq!(pulled.unwrap_err().code(), "invalid_code");
+    }
+    let state = d.world.store.version(ID, "1.0.0").await.unwrap().unwrap();
+    assert_eq!(state.state, State::Published);
+    d.world.clock.advance(15 * 60);
+    let why = PullInput {
+        code: d.world.fresh_code(&d.sam).await,
+        ..d.pull("malware")
+    };
     d.world
         .listings
-        .pull(&d.sam, ID, "1.0.0", &d.pull("malware"))
+        .pull(&d.sam, ID, "1.0.0", &why)
         .await
         .unwrap();
     assert!(d.catalog().await.listings.is_empty());
@@ -804,6 +821,33 @@ async fn the_revocation_list_is_kept_until_the_store_changes() {
 }
 
 #[tokio::test]
+async fn the_served_blocks_are_kept_until_the_store_changes() {
+    // Page views and downloads don't read every block per request (NOT-551).
+    let store = Arc::new(support::MemoryStore::default());
+    let d = desk_in(World::with_store(store.clone()), &["1.0.0", "1.1.0"]).await;
+    let newest = d.world.store.version(ID, "1.1.0").await.unwrap().unwrap();
+    let reads = || store.block_reads.load(Ordering::SeqCst);
+    let page = || async { d.world.listings.listing(ID).await.unwrap().versions.len() };
+    let from = reads();
+    assert_eq!(page().await, 2);
+    assert!(d.world.listings.download(&newest.blob).await.is_ok());
+    assert_eq!(page().await, 2);
+    assert_eq!(reads(), from + 1);
+    // An hour on, they are read again.
+    d.world.clock.advance(REBUILD_SECONDS);
+    assert_eq!(page().await, 2);
+    assert_eq!(reads(), from + 2);
+    // A block, and its lift, are seen at once.
+    let block = d.block("1.1.0").await;
+    assert_eq!(page().await, 1);
+    let gone = d.world.listings.download(&newest.blob).await;
+    assert_eq!(gone, Err(not_found()));
+    d.act(&d.sam, block.id, BlockAction::Lift).await.unwrap();
+    assert_eq!(page().await, 2);
+    assert!(d.world.listings.download(&newest.blob).await.is_ok());
+}
+
+#[tokio::test]
 async fn an_unblock_is_signed_once_when_its_block_is_lifted() {
     let d = desk(&["1.0.0"]).await;
     let block = d.block("1.0.0").await;
@@ -887,6 +931,7 @@ async fn a_failing_database_fails_the_block_process() {
     assert!(act.await.is_err());
     let pull = PullInput {
         reason: "why".to_owned(),
+        code: None,
     };
     assert!(listings.pull(&principal, ID, "1.0.0", &pull).await.is_err());
 }

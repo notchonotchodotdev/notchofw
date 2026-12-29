@@ -920,6 +920,7 @@ async fn a_feed_listing_a_pulled_version_isn_t_served_nor_taken() {
         .unwrap();
     let why = notcho_marketplace::listings::PullInput {
         reason: "broke settings".to_owned(),
+        code: None,
     };
     world.listings.pull(&ada, ID, "1.1.0", &why).await.unwrap();
     let gone = Err(Error::Account(accounts::Error::NotFound));

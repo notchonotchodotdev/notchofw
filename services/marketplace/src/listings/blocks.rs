@@ -67,6 +67,9 @@ impl BlockView {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PullInput {
     pub reason: String,
+    /// A fresh TOTP code: a reviewer's pull of another account's version takes one.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// `text` trimmed, 1 to 1000 characters.
@@ -101,14 +104,21 @@ impl Listings {
         Ok(histories.into_iter().map(|(_, view)| view).collect())
     }
 
-    /// The blocks hosts are told of: every block not lifted, oldest first.
+    /// The blocks hosts are told of: every block not lifted, oldest first. Kept like the catalog
+    /// until the store's generation moves, which a block and each step of its history move.
     pub(super) async fn served_blocks(&self) -> Result<Vec<Block>> {
+        let generation = self.generation().await?;
+        let now = self.ports.clock.now();
+        if let Some(kept) = self.served.get(generation, now) {
+            return Ok(kept);
+        }
         let views = self.blocks_of(None).await?;
-        Ok(views
-            .into_iter()
+        let served: Vec<Block> = (views.into_iter())
             .filter(|b| !b.has(BlockAction::Lift))
             .map(|b| b.block)
-            .collect())
+            .collect();
+        self.served.put(generation, now, served.clone());
+        Ok(served)
     }
 
     /// Whether a block not lifted takes version `version` of listing `id`.
@@ -260,8 +270,8 @@ impl Listings {
     }
 
     /// Pulls published version `version` of listing `id` for `why` (ADR 0032 §9's second level):
-    /// its developer's choice, or a reviewer's of another account's listing. Logged like a review
-    /// decision. Answers the version as its developer sees it.
+    /// its developer's choice, or a reviewer's of another account's listing with a fresh TOTP
+    /// `code`. Logged like a review decision. Answers the version as its developer sees it.
     pub async fn pull(
         &self,
         principal: &Principal,
@@ -270,7 +280,8 @@ impl Listings {
         input: &PullInput,
     ) -> Result<VersionView> {
         let listing = self.find(id).await?;
-        if listing.account_id == principal.account.id {
+        let own = listing.account_id == principal.account.id;
+        if own {
             self.market.may_publish(principal, id)?;
         } else {
             self.reviewable(principal, id).await?;
@@ -288,7 +299,16 @@ impl Listings {
             reason: Some(reason(&input.reason)?),
             at: self.ports.clock.now(),
         };
-        if found.state != State::Published || !self.ports.store.transition(&change, None).await? {
+        if found.state != State::Published {
+            return Err(Error::NotPublished);
+        }
+        // A reviewer's pull is as strong as a block, so it takes a fresh code like one.
+        if !own {
+            self.market
+                .may_moderate(principal, input.code.as_deref())
+                .await?;
+        }
+        if !self.ports.store.transition(&change, None).await? {
             return Err(Error::NotPublished);
         }
         let what = format!("{id} {version}");

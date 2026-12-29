@@ -161,9 +161,19 @@ pub(super) struct DeviceQuery {
     code: Option<String>,
 }
 
+/// How long ago a device request `age` seconds old started.
+fn ago(age: i64) -> String {
+    match age / 60 {
+        0 => "less than a minute ago".to_owned(),
+        1 => "1 minute ago".to_owned(),
+        minutes => format!("{minutes} minutes ago"),
+    }
+}
+
 /// Where `notcho login` sends the developer: the code it shows, typed (never filled in from the
-/// link, RFC 8628 §5.4) and approved with a TOTP code. What the link's request asks for, and how
-/// long ago it started, is shown, so a link from someone else's request stands out.
+/// link, RFC 8628 §5.4), then its request's scopes and age, then a TOTP code to approve it. What
+/// the link's request asks for is shown here too, so a link from someone else's request stands
+/// out at once.
 pub(super) async fn device_page(
     State(town): Town,
     Session(_): Session,
@@ -175,16 +185,11 @@ pub(super) async fn device_page(
         None => None,
     };
     let about = request.map_or_else(String::new, |(age, scopes)| {
-        let minutes = age / 60;
-        let ago = match minutes {
-            0 => "less than a minute ago".to_owned(),
-            1 => "1 minute ago".to_owned(),
-            _ => format!("{minutes} minutes ago"),
-        };
         format!(
             "<p>The link you opened is for a sign-in of notcho login that asks for {} and \
-             started {ago}. If you didn't just run notcho login yourself, close this page.</p>\n",
-            esc(&scopes.join(" "))
+             started {}. If you didn't just run notcho login yourself, close this page.</p>\n",
+            esc(&scopes.join(" ")),
+            ago(age)
         )
     });
     let main = format!(
@@ -193,9 +198,28 @@ pub(super) async fn device_page(
          <form method=\"post\" action=\"/device\">\n\
          <label for=\"user_code\">Code shown by notcho login</label>\n\
          <input id=\"user_code\" name=\"user_code\" autocomplete=\"off\" required>\n\
+         <button type=\"submit\">Continue</button>\n</form>"
+    );
+    Ok(page(StatusCode::OK, "Sign in notcho login", &main))
+}
+
+/// The device page's second step: the typed code's request, its scopes and age, to approve with a
+/// TOTP code or deny.
+async fn device_request_page(town: &Community, user_code: &str) -> Result<Response, Failure> {
+    let request = town.listings().market().device_request(user_code).await?;
+    let (age, scopes) = request.ok_or(accounts::Error::InvalidToken)?;
+    let main = format!(
+        "<h1>Sign in notcho login</h1>\n\
+         <p>This sign-in of notcho login asks for {} and started {}. If you didn't just run \
+         notcho login yourself, deny it.</p>\n\
+         <form method=\"post\" action=\"/device\">\n\
+         <input type=\"hidden\" name=\"user_code\" value=\"{}\">\n\
          {CODE_FIELD}>\n\
          <button type=\"submit\" name=\"decision\" value=\"approve\">Approve</button>\n\
-         <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button>\n</form>"
+         <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button>\n</form>",
+        esc(&scopes.join(" ")),
+        ago(age),
+        esc(user_code)
     );
     Ok(page(StatusCode::OK, "Sign in notcho login", &main))
 }
@@ -205,7 +229,8 @@ pub(super) struct DecideForm {
     user_code: String,
     #[serde(default)]
     code: String,
-    decision: String,
+    /// None on the first step, which shows the request.
+    decision: Option<String>,
 }
 
 pub(super) async fn decide_device(
@@ -213,9 +238,10 @@ pub(super) async fn decide_device(
     Session(principal): Session,
     F(form): F<DecideForm>,
 ) -> Result<Response, Failure> {
-    let approve = match form.decision.as_str() {
-        "approve" => true,
-        "deny" => false,
+    let approve = match form.decision.as_deref() {
+        None => return device_request_page(&town, &form.user_code).await,
+        Some("approve") => true,
+        Some("deny") => false,
         _ => return Err(invalid("decision", "approve or deny")),
     };
     let code = Some(form.code.as_str()).filter(|code| !code.is_empty());

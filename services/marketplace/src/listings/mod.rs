@@ -458,6 +458,8 @@ pub struct Listings {
     /// The signed catalog's JSON, as last built: served as it is, without cloning or
     /// serialising it per request.
     catalog: Cache<axum::body::Bytes>,
+    /// The blocks not lifted, as last read: every listing page and download asks for them.
+    served: Cache<Vec<notcho_core::catalog::Block>>,
 }
 
 impl Listings {
@@ -467,6 +469,7 @@ impl Listings {
             ports,
             market,
             catalog: Cache::default(),
+            served: Cache::default(),
         }
     }
 

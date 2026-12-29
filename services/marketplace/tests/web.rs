@@ -946,8 +946,10 @@ async fn the_device_page_approves_a_cli_sign_in_with_a_totp_code() {
          started less than a minute ago. If you didn't just run notcho login yourself, close \
          this page.</p>"
     ));
-    assert!(page.has(r#"<button type="submit" name="decision" value="approve">"#));
-    assert!(page.has(r#"<button type="submit" name="decision" value="deny">"#));
+    // The first step takes the code only: approving comes once its request is shown.
+    assert!(page.has(r#"<button type="submit">Continue</button>"#));
+    assert!(!page.has(r#"name="decision""#));
+    assert!(!page.has(r#"name="code""#));
     web.world.clock.advance(60);
     assert!(web.get(&link, &cookie).await.has("started 1 minute ago."));
     web.world.clock.advance(70);
@@ -959,6 +961,40 @@ async fn the_device_page_approves_a_cli_sign_in_with_a_totp_code() {
         assert!(blank.has(r#"name="user_code" autocomplete"#));
         assert!(!blank.has("The link you opened"), "{path}");
     }
+
+    // A typed code (in any case) shows its request's scopes and age before the TOTP step, for a
+    // developer who didn't come from a link too (NOT-551).
+    let typed = started.user_code.to_lowercase();
+    let shown = web.post("/device", &cookie, &[("user_code", &typed)]).await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert!(shown.has(
+        "<p>This sign-in of notcho login asks for publish:* and started 2 minutes ago. If you \
+         didn't just run notcho login yourself, deny it.</p>"
+    ));
+    assert!(shown.has(&format!(
+        r#"<input type="hidden" name="user_code" value="{typed}">"#
+    )));
+    assert!(shown.has(r#"<input id="code" name="code" inputmode="numeric""#));
+    assert!(shown.has(r#"<button type="submit" name="decision" value="approve">"#));
+    assert!(shown.has(r#"<button type="submit" name="decision" value="deny">"#));
+    // What was typed goes back escaped; a code that names no waiting request shows nothing.
+    let odd = format!("{typed}\"<>");
+    let shown = web.post("/device", &cookie, &[("user_code", &odd)]).await;
+    assert!(shown.has(&format!(r#"value="{typed}&quot;&lt;&gt;">"#)));
+    let unknown = web
+        .post("/device", &cookie, &[("user_code", "ABCD-EFGH")])
+        .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    // Its form, like every post, is taken only from the site's own origin.
+    let foreign = web
+        .post_from(
+            Some("https://evil.example"),
+            "/device",
+            &cookie,
+            &[("user_code", &typed)],
+        )
+        .await;
+    assert_eq!(foreign.status, StatusCode::FORBIDDEN);
 
     let code = web.world.code(&secret);
     let approved = web

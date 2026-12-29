@@ -59,6 +59,8 @@ pub struct MemoryStore {
     pub fail_ledger: std::sync::atomic::AtomicBool,
     /// The database fails on each activation.
     pub fail_activations: std::sync::atomic::AtomicBool,
+    /// How many times every block was read.
+    pub block_reads: std::sync::atomic::AtomicUsize,
     /// What the `PaymentStore` half keeps (`payments.rs`).
     pub payments: Mutex<super::payments::PaymentData>,
 }
@@ -793,6 +795,7 @@ impl ListingStore for MemoryStore {
     }
 
     fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>> {
+        (self.block_reads).fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         ready(Ok(self.data.lock().unwrap().blocks.clone()))
     }
 
