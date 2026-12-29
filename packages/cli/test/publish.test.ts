@@ -19,6 +19,8 @@ const DMG = join(cwd, "dist", "Focus.dmg");
 const json = (status: number, body: unknown): HttpResponse => ({ status, body: JSON.stringify(body) });
 const MANIFEST = { schemaVersion: 1, id: ID, name: "Focus", description: "Stay on task.", version: "1.0.0" };
 const PENDING = json(201, { version: "1.0.0", state: "pending" });
+/** The marketplace has no such version yet. */
+const NOT_FOUND = json(404, { error: { code: "not_found", message: "not found" } });
 const signedIn = (call: Run) => (call.args[1] === "show" ? { stdout: "nmk_tok\n" } : {});
 
 function world({
@@ -221,11 +223,18 @@ describe("notcho publish", () => {
     const exe = join(cwd, "dist", "Focus-windows.zip");
     const fake = world({
       files: { [DMG]: new Uint8Array([1]), [exe]: new Uint8Array([2]) },
-      answers: [PENDING, json(201, { os: "macos", file: "Focus.dmg", state: "pending" }), json(201, { os: "windows", state: "pending" })],
+      answers: [
+        NOT_FOUND,
+        PENDING,
+        json(201, { os: "macos", file: "Focus.dmg", state: "pending" }),
+        json(201, { os: "windows", state: "pending" }),
+      ],
     });
     const { code } = await publish(fake, [], ["macos=dist/Focus.dmg", `windows=${exe}`]);
     expect(code).toBe(EXIT.ok);
-    const [, mac, windows] = fake.requests;
+    const [asked, , mac, windows] = fake.requests;
+    // First whether the version is uploaded already: it isn't, so the package goes up first.
+    expect(asked).toEqual({ url: `${API}/v1/listings/${ID}/versions/1.0.0`, method: "GET", headers: auth });
     expect(mac).toEqual({
       url: `${API}/v1/listings/${ID}/versions/1.0.0/builds/macos?file=Focus.dmg`,
       method: "PUT",
@@ -246,10 +255,39 @@ describe("notcho publish", () => {
     ]);
   });
 
+  it("uploads only the builds of a version already on the marketplace, e.g. once it is published", async () => {
+    const fake = world({
+      files: { [DMG]: new Uint8Array([1]) },
+      answers: [json(200, { state: "published" }), json(201, { state: "pending" })],
+    });
+    expect((await publish(fake, [], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.ok);
+    expect(fake.requests.map((call) => [call.method, call.url])).toEqual([
+      ["GET", `${API}/v1/listings/${ID}/versions/1.0.0`],
+      ["PUT", `${API}/v1/listings/${ID}/versions/1.0.0/builds/macos?file=Focus.dmg`],
+    ]);
+    expect(fake.out).toEqual([
+      `${ID} 1.0.0 is uploaded already (published): uploading its builds only`,
+      "uploading the macos build Focus.dmg (0.0 MB)…",
+      "uploaded the macos build Focus.dmg: pending",
+    ]);
+  });
+
+  it("fails when it can't ask whether the version is uploaded", async () => {
+    for (const [answer, reason] of [
+      [json(500, { error: { code: "internal", message: "something went wrong" } }), "something went wrong (internal)"],
+      [undefined, `couldn't reach ${API}`],
+    ] as const) {
+      const fake = world({ files: { [DMG]: new Uint8Array([1]) }, answers: [answer] });
+      expect((await publish(fake, [], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.failure);
+      expect(fake.err).toEqual([`notcho publish: ${reason}`]);
+      expect(fake.requests).toHaveLength(1);
+    }
+  });
+
   it("says how big a build is before it uploads it", async () => {
     const fake = world({
       files: { [DMG]: new Uint8Array(1.5 * 1024 * 1024) },
-      answers: [PENDING, json(201, { state: "pending" })],
+      answers: [NOT_FOUND, PENDING, json(201, { state: "pending" })],
     });
     expect((await publish(fake, [], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.ok);
     expect(fake.out[1]).toBe("uploading the macos build Focus.dmg (1.5 MB)…");
@@ -259,10 +297,10 @@ describe("notcho publish", () => {
     const odd = join(cwd, "a&b c.zip");
     const fake = world({
       files: { [odd]: new Uint8Array([1]) },
-      answers: [PENDING, json(400, { error: { code: "invalid_input", message: "file: bad" } })],
+      answers: [NOT_FOUND, PENDING, json(400, { error: { code: "invalid_input", message: "file: bad" } })],
     });
     expect((await publish(fake, [], [`linux=${odd}`])).code).toBe(EXIT.failure);
-    expect(fake.requests[1]?.url).toBe(`${API}/v1/listings/${ID}/versions/1.0.0/builds/linux?file=a%26b%20c.zip`);
+    expect(fake.requests[2]?.url).toBe(`${API}/v1/listings/${ID}/versions/1.0.0/builds/linux?file=a%26b%20c.zip`);
     expect(fake.err).toEqual(["notcho publish: file: bad (invalid_input)"]);
   });
 
@@ -377,10 +415,10 @@ describe("notcho publish", () => {
     });
 
     it("waits after the builds are uploaded", async () => {
-      const fake = published({ answers: [PENDING, json(201, { state: "pending" }), PUBLISHED, NO_CONTENT] });
+      const fake = published({ answers: [NOT_FOUND, PENDING, json(201, { state: "pending" }), PUBLISHED, NO_CONTENT] });
       fake.files.set(DMG, new Uint8Array([1]));
       expect((await publish(fake, ["--wait"], ["macos=dist/Focus.dmg"])).code).toBe(EXIT.ok);
-      expect(fake.requests.map((call) => call.method)).toEqual(["POST", "PUT", "GET", "PUT"]);
+      expect(fake.requests.map((call) => call.method)).toEqual(["GET", "POST", "PUT", "GET", "PUT"]);
     });
 
     it("stops when a poll fails", async () => {
@@ -416,7 +454,10 @@ describe("notcho publish", () => {
       ]);
       expect(fake.requests[0]?.headers).toEqual(auth);
       expect(fake.downloads).toEqual([URL]);
-      expect(fake.out).toEqual([`uploaded the update feed of ${ID} 1.0.0, re-signed for the countersigned package`]);
+      expect(fake.out).toEqual([
+        `saved the countersigned package as ${ID}-1.0.0.notchoplugin: build your app with it`,
+        `uploaded the update feed of ${ID} 1.0.0, re-signed for the countersigned package`,
+      ]);
       expect(fake.err).toEqual([]);
     });
 
@@ -442,7 +483,11 @@ describe("notcho publish", () => {
         ["PUT", feedPath],
       ]);
       expect(fake.runs.at(-1)?.args).toEqual(["feed", FEED, `https://cdn.example/p/${ID}/0.9.0/`, join(DIR, `${HEX}.notchoplugin`)]);
-      expect(fake.out).toEqual([`uploaded the update feed of ${ID} 0.9.0, re-signed for the countersigned package`]);
+      expect(fake.out).toEqual([
+        `saved the countersigned package as ${ID}-0.9.0.notchoplugin: build your app with it`,
+        `uploaded the update feed of ${ID} 0.9.0, re-signed for the countersigned package`,
+      ]);
+      expect(fake.files.get(join(cwd, `${ID}-0.9.0.notchoplugin`))).toEqual(SIGNED);
     });
 
     it("says how to drop a pulled version from the feed", async () => {
@@ -503,7 +548,12 @@ describe("notcho publish", () => {
         headers: { ...auth, "content-type": "application/json" },
         body: FEED_BYTES,
       });
-      expect(fake.out.at(-1)).toBe(`uploaded the update feed of ${ID} 1.0.0, re-signed for the countersigned package`);
+      expect(fake.out.slice(-2)).toEqual([
+        `saved the countersigned package as ${ID}-1.0.0.notchoplugin: build your app with it`,
+        `uploaded the update feed of ${ID} 1.0.0, re-signed for the countersigned package`,
+      ]);
+      // In place of the package as uploaded, so notcho build --app bundles the countersigned one.
+      expect(fake.files.get(PACKAGE)).toEqual(SIGNED);
       expect(fake.err).toEqual([]);
       expect(fake.removed).toEqual([DIR]);
     });
@@ -560,6 +610,7 @@ describe("notcho publish", () => {
       expect(fake.err).toEqual(["notcho publish: the package isn't signed by your key (ab:cd): pack it with the key first"]);
       expect(fake.requests).toHaveLength(2);
       expect(fake.removed).toEqual([DIR]);
+      expect(fake.files.get(PACKAGE)).toEqual(BYTES);
       const silent = published({ refuse: "" });
       expect((await publish(silent, ["--wait"])).code).toBe(EXIT.failure);
       expect(silent.err).toEqual([`notcho publish: the update feed of ${ID} 1.0.0 couldn't be signed`]);

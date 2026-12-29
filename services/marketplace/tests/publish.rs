@@ -18,7 +18,8 @@ use notcho_core::store::Shelf;
 use notcho_marketplace::accounts::{self, Principal};
 use notcho_marketplace::community::{Action, Rating, TakedownInput};
 use notcho_marketplace::listings::{
-    BlockInput, CATALOG_DAYS, Decision, Error, Kind, ListingInput, SIGNER_ACTOR, State, VersionView,
+    BlockInput, CATALOG_DAYS, Decision, Error, Kind, ListingInput, Move, SIGNER_ACTOR, State,
+    VersionView,
 };
 use notcho_marketplace::ports::{Blobs, Clock};
 use support::listing_contract::version as record;
@@ -425,6 +426,36 @@ async fn a_build_waits_until_its_version_is_published() {
     let view = mine(&world, &ada, "1.0.0").await;
     assert_eq!(view.state, State::Approved);
     assert_eq!(view.builds[0].state, State::Approved);
+}
+
+#[tokio::test]
+async fn an_approved_build_of_a_pulled_version_is_rejected() {
+    let (world, ada, rex) = listed().await;
+    approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
+    world.listings.run_publish().await.unwrap();
+    approved_build(&world, &ada, &rex, "Focus.dmg", b"a disk image").await;
+    let pulled = Move {
+        listing_id: ID.to_owned(),
+        version: "1.0.0".to_owned(),
+        os: None,
+        from: State::Published,
+        to: State::Pulled,
+        actor: "ada".to_owned(),
+        reason: Some("a bug".to_owned()),
+        at: 1,
+    };
+    assert!(world.store.transition(&pulled, None).await.unwrap());
+    assert_eq!(world.listings.run_publish().await.unwrap(), 1);
+    let built = &mine(&world, &ada, "1.0.0").await.builds[0];
+    assert_eq!((built.state, built.url.as_deref()), (State::Rejected, None));
+    assert_eq!(
+        built.review.as_ref().unwrap().reason.as_deref(),
+        Some("its version is pulled")
+    );
+    let log = world.store.log(ID, "1.0.0").await.unwrap();
+    assert_eq!(log.last().unwrap().actor, SIGNER_ACTOR);
+    // Rejected, it isn't read again.
+    assert_eq!(world.listings.run_publish().await.unwrap(), 0);
 }
 
 #[tokio::test]

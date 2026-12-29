@@ -10,7 +10,7 @@ use notcho_core::package::read_package_file_and_signature;
 use notcho_core::signature::{hash, rotate};
 use notcho_marketplace::accounts::{self, Principal};
 use notcho_marketplace::listings::{
-    AppBuild, Error, Kind, ListingInput, MAX_BUILD, MAX_PACKAGE, Search, State,
+    AppBuild, Error, Kind, ListingInput, MAX_BUILD, MAX_PACKAGE, Move, Search, State, newer,
 };
 use notcho_marketplace::ports::Clock;
 use serde_json::json;
@@ -631,6 +631,45 @@ async fn a_version_another_request_recorded_first_is_not_newer() {
 }
 
 #[tokio::test]
+async fn an_older_version_another_request_recorded_first_is_not_newer() {
+    let store = Arc::new(MemoryStore::default());
+    let world = World::with_store(store.clone());
+    let ada = world.publisher("ada@example.com", &key(1)).await;
+    world
+        .listings
+        .put_listing(&ada, ID, &input(Kind::Plugin))
+        .await
+        .unwrap();
+    let upload = |version: &str| signed(ID, version, &key(1));
+    world
+        .listings
+        .upload(&ada, ID, &upload("1.1.0"))
+        .await
+        .unwrap();
+    // Two uploads at once: both read before either wrote, so the store decides.
+    store.hide_versions.store(true, Ordering::SeqCst);
+    assert_eq!(
+        world.listings.upload(&ada, ID, &upload("1.0.0")).await,
+        Err(Error::VersionNotNewer)
+    );
+    assert!(
+        world
+            .listings
+            .upload(&ada, ID, &upload("1.2.0"))
+            .await
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_version_is_newer_when_it_is_above_every_one_that_reads() {
+    assert!(newer([], "1.0.0"));
+    assert!(newer(["0.9.0", "not semver"], "1.0.0"));
+    assert!(!newer(["0.9.0", "1.0.0"], "1.0.0"));
+    assert!(!newer([], "not semver"));
+}
+
+#[tokio::test]
 async fn an_upload_the_blob_store_refuses_records_nothing() {
     let (world, ada) = listed(Kind::Plugin).await;
     world.blobs.down.store(true, Ordering::SeqCst);
@@ -716,6 +755,92 @@ async fn an_app_build_is_kept_in_quarantine_and_pending() {
             .await
             .is_ok()
     );
+}
+
+#[tokio::test]
+async fn a_build_for_a_taken_system_is_refused_before_it_is_kept() {
+    let (world, ada) = with_version(Kind::App).await;
+    let build = |bytes: &'static [u8]| {
+        let (world, ada) = (&world, &ada);
+        async move {
+            world
+                .listings
+                .upload_build(ada, ID, "1.0.0", "macos", "F.dmg", bytes)
+                .await
+        }
+    };
+    build(b"first").await.unwrap();
+    let kept = world.blobs.files.lock().unwrap().len();
+    assert_eq!(build(b"second").await, Err(Error::BuildExists));
+    assert_eq!(world.blobs.files.lock().unwrap().len(), kept);
+}
+
+#[tokio::test]
+async fn a_build_another_request_recorded_first_exists() {
+    let store = Arc::new(MemoryStore::default());
+    let world = World::with_store(store.clone());
+    let ada = world.publisher("ada@example.com", &key(1)).await;
+    world
+        .listings
+        .put_listing(&ada, ID, &input(Kind::App))
+        .await
+        .unwrap();
+    let package = signed(ID, "1.0.0", &key(1));
+    world.listings.upload(&ada, ID, &package).await.unwrap();
+    let build = |bytes: &'static [u8]| {
+        let (world, ada) = (&world, &ada);
+        async move {
+            world
+                .listings
+                .upload_build(ada, ID, "1.0.0", "macos", "F.dmg", bytes)
+                .await
+        }
+    };
+    build(b"first").await.unwrap();
+    // Read before the other request wrote: the store refuses it.
+    store.hide_builds.store(true, Ordering::SeqCst);
+    assert_eq!(build(b"second").await, Err(Error::BuildExists));
+}
+
+#[tokio::test]
+async fn a_new_build_replaces_a_rejected_one() {
+    let (world, ada) = with_version(Kind::App).await;
+    let build = |bytes: &'static [u8]| {
+        let (world, ada) = (&world, &ada);
+        async move {
+            world
+                .listings
+                .upload_build(ada, ID, "1.0.0", "macos", "F.dmg", bytes)
+                .await
+        }
+    };
+    build(b"first").await.unwrap();
+    let rejected = Move {
+        listing_id: ID.to_owned(),
+        version: "1.0.0".to_owned(),
+        os: Some("macos".to_owned()),
+        from: State::Pending,
+        to: State::Rejected,
+        actor: "rex".to_owned(),
+        reason: Some("bundle: wrong package".to_owned()),
+        at: 1,
+    };
+    assert!(world.store.transition(&rejected, None).await.unwrap());
+    world.clock.advance(5);
+    let view = build(b"second").await.unwrap();
+    assert_eq!(
+        (view.state, view.sha256.clone()),
+        (State::Pending, hash(b"second"))
+    );
+    let stored = world.store.builds(ID).await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].sha256, hash(b"second"));
+    assert_eq!(
+        (stored[0].reason.clone(), stored[0].created_at),
+        (None, world.clock.now())
+    );
+    // Only a rejected one: the new one is pending.
+    assert_eq!(build(b"third").await, Err(Error::BuildExists));
 }
 
 #[tokio::test]

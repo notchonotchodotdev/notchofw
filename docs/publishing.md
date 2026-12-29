@@ -155,11 +155,15 @@ The listing's name and summary come from `name` and `description` in `notcho.jso
 }
 ```
 
-`kind` is `plugin` (the default), `app` or `both`. To offer the standalone app too, make it `app` or `both` and name each build after the command, as `<os>=<file>`:
+`kind` is `plugin` (the default), `app` or `both`. To offer the standalone app too, make it `app` or `both`. The app must bundle the package the marketplace countersigned, so publish the plugin first, then build the app, then upload its builds, naming each after the command as `<os>=<file>`:
 
 ```sh
+bunx notcho publish --wait
+bunx notcho build --app --sign "Developer ID Application: …" --dmg
 bunx notcho publish macos=dist/Focus.dmg windows=dist/Focus-windows.zip
 ```
+
+Once the version is published, `--wait` saves the countersigned package over `<id>-<version>.notchoplugin`. `notcho build --app` packs again but keeps that file while your plugin's files are unchanged, so the app bundles it. The last `notcho publish` sees the version is uploaded already and uploads only the builds. A build that bundles another package is rejected; build the app again and upload it, and the new build replaces the rejected one.
 
 Publish prints each build's size before uploading it; a large build can take a while on a slow connection. Each version goes to review first, so it shows as `pending`. Automated checks run first: they reject a package that no longer reads, isn't signed or carries malware, and a paid plugin (one with `license`) whose `engines.notcho` allows a notcho older than 1.0.0, which would run it free. A reviewer then approves or rejects it. `--wait` waits for review to end, asking every 30 seconds, and shows each state the version reaches. Once it is published, `--wait` also re-signs your update feed: the marketplace countersigns your package, which changes its bytes, so publish downloads the published package, checks it, has your signing key sign a feed listing it, and uploads that feed to the marketplace. It exits 0 when the version is published and its feed uploaded, 1 when review rejects it or something fails, and 3 when you stop it with Ctrl-C; the version stays in review. A feed expires after 30 days: `notcho publish --feed` re-signs and uploads it for the version in `notcho.json`, once that version is published, without uploading anything else; `notcho publish --feed 1.2.0` does it for another published version. Your account page on the website also lists each listing's uploads with their state and the reviewer's reason, and makes API tokens (for CI, say) with a code from your authenticator app.
 

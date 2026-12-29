@@ -12,7 +12,7 @@ use notcho_core::catalog::Block;
 
 use crate::listings::{
     AppBuild, BlockAction, BlockEvent, Kind, Listing, ListingQuery, ListingStore, ListingVersion,
-    Move, Published, State, VersionBlock,
+    Move, Published, State, VersionBlock, newer,
 };
 use crate::ports::BoxFuture;
 use crate::store::{
@@ -970,8 +970,24 @@ impl ListingStore for PgStore {
     }
 
     fn insert_version<'a>(&'a self, v: &'a ListingVersion) -> BoxFuture<'a, StoreResult<()>> {
-        Box::pin(self.execute(
-            sqlx::query(
+        Box::pin(async move {
+            // The listing's row lock makes two uploads at once check against each other.
+            let mut tx = self.0.begin().await.map_err(store_error)?;
+            (sqlx::query("SELECT 1 FROM listings WHERE id = $1 FOR UPDATE")
+                .bind(&v.listing_id)
+                .execute(&mut *tx)
+                .await)
+                .map_err(store_error)?;
+            let earlier: Vec<String> =
+                sqlx::query_scalar("SELECT version FROM listing_versions WHERE listing_id = $1")
+                    .bind(&v.listing_id)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(store_error)?;
+            if !newer(earlier.iter().map(String::as_str), &v.version) {
+                return Err(StoreError::Conflict);
+            }
+            (sqlx::query(
                 "INSERT INTO listing_versions (listing_id, version, state, sha256, size, blob, developer, \
                  manifest, account_id, created_at, report, reason) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
@@ -987,8 +1003,12 @@ impl ListingStore for PgStore {
             .bind(&v.account_id)
             .bind(v.created_at)
             .bind(&v.report)
-            .bind(&v.reason),
-        ))
+            .bind(&v.reason)
+            .execute(&mut *tx)
+            .await)
+                .map_err(store_error)?;
+            tx.commit().await.map_err(store_error)
+        })
     }
 
     fn version<'a>(
@@ -1019,23 +1039,34 @@ impl ListingStore for PgStore {
     }
 
     fn insert_build<'a>(&'a self, b: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>> {
-        Box::pin(self.execute(
-            sqlx::query(
-                "INSERT INTO app_builds (listing_id, version, os, file, state, sha256, size, blob, created_at, \
-                 report, reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
-            )
-            .bind(&b.listing_id)
-            .bind(&b.version)
-            .bind(&b.os)
-            .bind(&b.file)
-            .bind(b.state.as_str())
-            .bind(&b.sha256)
-            .bind(b.size)
-            .bind(&b.blob)
-            .bind(b.created_at)
-            .bind(&b.report)
-            .bind(&b.reason),
-        ))
+        Box::pin(async move {
+            // One statement: of two uploads at once, one inserts and the other finds it.
+            let inserted = self
+                .changed(
+                    sqlx::query(
+                        "INSERT INTO app_builds (listing_id, version, os, file, state, sha256, size, blob, \
+                         created_at, report, reason) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+                         ON CONFLICT (listing_id, version, os) DO UPDATE SET file = EXCLUDED.file, \
+                         state = EXCLUDED.state, sha256 = EXCLUDED.sha256, size = EXCLUDED.size, \
+                         blob = EXCLUDED.blob, created_at = EXCLUDED.created_at, \
+                         report = EXCLUDED.report, reason = EXCLUDED.reason, check_claim = 0 \
+                         WHERE app_builds.state = 'rejected'",
+                    )
+                    .bind(&b.listing_id)
+                    .bind(&b.version)
+                    .bind(&b.os)
+                    .bind(&b.file)
+                    .bind(b.state.as_str())
+                    .bind(&b.sha256)
+                    .bind(b.size)
+                    .bind(&b.blob)
+                    .bind(b.created_at)
+                    .bind(&b.report)
+                    .bind(&b.reason),
+                )
+                .await?;
+            inserted.then_some(()).ok_or(StoreError::Conflict)
+        })
     }
 
     fn builds<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<AppBuild>>> {

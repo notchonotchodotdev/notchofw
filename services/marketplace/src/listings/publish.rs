@@ -6,7 +6,8 @@
 //! at `p/<id>/<version>/<sha256>.notchoplugin`. The version is then `published` with that file's
 //! hash, size and path, by [`SIGNER_ACTOR`]. Then each `approved` app build whose version is
 //! published: one that bundles another package than the countersigned one is rejected; the rest
-//! are copied to `a/<id>/<version>/<os>/<file>` and published.
+//! are copied to `a/<id>/<version>/<os>/<file>` and published. A build whose version was pulled
+//! is rejected rather than waited on.
 
 use std::io::{Cursor, Write};
 
@@ -89,10 +90,6 @@ impl Listings {
             .version(&build.listing_id, &build.version)
             .await?
             .ok_or(accounts::Error::NotFound)?;
-        if version.state != State::Published {
-            return Ok(false);
-        }
-        let bytes = self.quarantined(&build.blob).await?;
         let mut change = Move {
             listing_id: build.listing_id.clone(),
             version: build.version.clone(),
@@ -103,6 +100,17 @@ impl Listings {
             reason: None,
             at: self.ports.clock.now(),
         };
+        match version.state {
+            State::Published => {}
+            State::Approved => return Ok(false),
+            // Pulled: it would be read again every run.
+            state => {
+                change.to = State::Rejected;
+                change.reason = Some(format!("its version is {}", state.as_str()));
+                return Ok(self.ports.store.transition(&change, None).await?);
+            }
+        }
+        let bytes = self.quarantined(&build.blob).await?;
         if let Some(why) = unbundled(&bytes, &version) {
             change.to = State::Rejected;
             change.reason = Some(format!(

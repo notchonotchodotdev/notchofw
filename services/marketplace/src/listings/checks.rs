@@ -15,6 +15,8 @@
 //! manifest's app section's (NOT-532), its code signature through the [`CodeSigning`] port, and
 //! the known-bad list.
 //!
+//! An upload whose quarantined file is gone is rejected, to be uploaded again (NOT-549).
+//!
 //! Each instance of the service runs the checks; a file is claimed in the store before it is
 //! scanned, for [`CLAIM_SECONDS`], so only one instance scans it (NOT-532).
 
@@ -93,7 +95,7 @@ struct Report {
 
 impl Listings {
     /// Runs the automated checks on every `pending` version, then every `pending` build, oldest
-    /// first; how many it moved. One that fails to be checked (its file can't be read) stays
+    /// first; how many it moved. One that fails to be checked (the blob store is down) stays
     /// `pending` for the next run, and the first such failure is returned once the rest ran.
     pub async fn run_checks(&self) -> Result<usize> {
         let mut moved = 0;
@@ -118,7 +120,11 @@ impl Listings {
     }
 
     async fn check_version(&self, version: &ListingVersion) -> Result<bool> {
-        let bytes = self.quarantined(&version.blob).await?;
+        let Some(bytes) = self.ports.blobs.get(&version.blob).await? else {
+            return self
+                .missing(&version.listing_id, &version.version, None)
+                .await;
+        };
         if !self
             .claim(&version.listing_id, &version.version, None)
             .await?
@@ -171,8 +177,10 @@ impl Listings {
     }
 
     async fn check_build(&self, build: &AppBuild) -> Result<bool> {
-        let bytes = self.quarantined(&build.blob).await?;
         let os = Some(build.os.as_str());
+        let Some(bytes) = self.ports.blobs.get(&build.blob).await? else {
+            return self.missing(&build.listing_id, &build.version, os).await;
+        };
         if !self.claim(&build.listing_id, &build.version, os).await? {
             return Ok(false);
         }
@@ -278,6 +286,18 @@ impl Listings {
 
     /// Moves the version (or its build for `os`) on from `pending` with `report`: rejected if a
     /// check failed, in review otherwise.
+    /// Rejects an upload whose quarantined file is gone, rather than fail on it every run.
+    async fn missing(&self, listing: &str, version: &str, os: Option<&str>) -> Result<bool> {
+        let why = "the uploaded file is missing; upload it again";
+        let report = Report {
+            rules: RULES,
+            checks: vec![result("file", Outcome::Fail, why)],
+            diff: None,
+            code_diff: None,
+        };
+        self.conclude(listing, version, os, &report).await
+    }
+
     async fn conclude(
         &self,
         listing: &str,

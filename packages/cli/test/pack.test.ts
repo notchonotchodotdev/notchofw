@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { unzipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
@@ -177,6 +177,42 @@ describe("notcho pack (spec §12.1, §18)", () => {
         { command: NOTCHO, args: ["sign-package", checked], cwd: root },
         { command: NOTCHO, args: ["verify-package", checked], cwd: root },
       ]);
+    });
+
+    it("keeps the package the marketplace countersigned when its files are unchanged, as an app build must bundle it", async () => {
+      const countersigned = (sig: Record<string, unknown>) =>
+        zipSync({ "notcho.json": strToU8("{}"), "notcho.sig": strToU8(JSON.stringify(sig)) });
+      const ours = { signature: "x", statement: {}, v: 1, countersignature: { key: "k", signature: "m" } };
+      const signing = { signed: { code: 0, stdout: SIG }, verified: { code: 0, stdout: `${SIGNED_BY}\n` } };
+      const kept = countersigned(ours);
+      const fake = project({ [PACKAGE]: kept }, {}, false, signing);
+      expect(await pack(fake)).toEqual({
+        code: EXIT.ok,
+        out: [
+          ...BUILT,
+          "notcho pack: no problems found",
+          `notcho pack: kept the countersigned ${PACKAGE}: its files are unchanged`,
+          `notcho pack: ${SIGNED_BY}`,
+        ],
+        err: [],
+      });
+      expect(written(fake)).toBe(kept);
+      // Anything else is replaced: other files (another signature), no countersignature, no signature, or not a package.
+      for (const before of [
+        countersigned({ ...ours, signature: "y" }),
+        countersigned({ v: 1, statement: {}, signature: "x" }),
+        zipSync({ "notcho.sig": strToU8("null") }),
+        zipSync({ "notcho.sig": strToU8("{") }),
+        zipSync({ "notcho.json": strToU8("{}") }),
+        "old",
+      ]) {
+        const other = project({ [PACKAGE]: before }, {}, false, signing);
+        expect((await pack(other)).out.at(-2)).toBe(`notcho pack: replaced ${PACKAGE} (4 files)`);
+        expect(new TextDecoder().decode(contents(other)["notcho.sig"])).toBe(SIG);
+      }
+      // Unsigned, there is no signature to compare: replaced.
+      const unsigned = project({ [PACKAGE]: kept });
+      expect((await pack(unsigned)).out.at(-1)).toBe(`notcho pack: replaced ${PACKAGE} (3 files)`);
     });
 
     it("packs unsigned, saying nothing of it, when there is no key", async () => {

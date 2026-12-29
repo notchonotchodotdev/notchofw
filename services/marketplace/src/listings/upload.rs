@@ -50,18 +50,16 @@ impl Listings {
         if !verified.chain.iter().any(linked) {
             return Err(Error::KeyNotLinked);
         }
+        // Checked here so a refused upload isn't kept, and again by the store as it inserts.
         let earlier = self.ports.store.versions(id).await?;
-        let newer = earlier
-            .iter()
-            .filter_map(|v| Version::parse(&v.version).ok())
-            .all(|v| v < *manifest.version());
-        if !newer {
+        let version = manifest.version().to_string();
+        if !newer(earlier.iter().map(|v| v.version.as_str()), &version) {
             return Err(Error::VersionNotNewer);
         }
         let (sha256, blob) = self.keep(bytes, ".notchoplugin").await?;
         let version = ListingVersion {
             listing_id: id.to_owned(),
-            version: manifest.version().to_string(),
+            version,
             state: State::Pending,
             sha256,
             size: size(bytes),
@@ -123,6 +121,14 @@ impl Listings {
             .version(id, version)
             .await?
             .ok_or(accounts::Error::NotFound)?;
+        // Checked before the build is kept; a rejected one is replaced (the store checks again).
+        let builds = self.ports.store.builds(id).await?;
+        if builds
+            .iter()
+            .any(|b| b.version == version && b.os == os && b.state != State::Rejected)
+        {
+            return Err(Error::BuildExists);
+        }
         let (sha256, blob) = self.keep(bytes, "").await?;
         let build = AppBuild {
             listing_id: id.to_owned(),
@@ -152,6 +158,18 @@ impl Listings {
         self.ports.blobs.put(&blob, bytes).await?;
         Ok((sha256, blob))
     }
+}
+
+/// Whether `version` is above each of `earlier` by semver (one that doesn't read is ignored): an
+/// upload must be (ADR 0032 §4). The stores check it as they insert, under the listing's lock.
+pub fn newer<'a>(earlier: impl IntoIterator<Item = &'a str>, version: &str) -> bool {
+    let Ok(version) = Version::parse(version) else {
+        return false;
+    };
+    earlier
+        .into_iter()
+        .filter_map(|v| Version::parse(v).ok())
+        .all(|v| v < version)
 }
 
 /// A length in bytes, as the store keeps it. Uploads are capped far below `i64::MAX`.

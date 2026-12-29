@@ -8,7 +8,7 @@ use notcho_marketplace::community::{
 };
 use notcho_marketplace::listings::{
     AppBuild, BlockEvent, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published,
-    State, VersionBlock,
+    State, VersionBlock, newer,
 };
 use notcho_marketplace::ports::BoxFuture;
 use notcho_marketplace::store::{
@@ -47,6 +47,8 @@ pub struct MemoryStore {
     /// Another request wrote first, unseen: `listing` and `versions` find nothing.
     pub hide_listings: std::sync::atomic::AtomicBool,
     pub hide_versions: std::sync::atomic::AtomicBool,
+    /// `builds` finds nothing.
+    pub hide_builds: std::sync::atomic::AtomicBool,
     /// Another request changed the row first: each conditional change finds its condition gone.
     pub lose_races: std::sync::atomic::AtomicBool,
     /// The database fails on each conditional change.
@@ -574,11 +576,12 @@ impl ListingStore for MemoryStore {
 
     fn insert_version<'a>(&'a self, version: &'a ListingVersion) -> BoxFuture<'a, StoreResult<()>> {
         let mut data = self.data.lock().unwrap();
-        if data
+        let earlier = data
             .versions
             .iter()
-            .any(|v| v.listing_id == version.listing_id && v.version == version.version)
-        {
+            .filter(|v| v.listing_id == version.listing_id)
+            .map(|v| v.version.as_str());
+        if !newer(earlier, &version.version) {
             return ready(Err(StoreError::Conflict));
         }
         data.versions.push(version.clone());
@@ -612,11 +615,23 @@ impl ListingStore for MemoryStore {
 
     fn insert_build<'a>(&'a self, build: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>> {
         let mut data = self.data.lock().unwrap();
-        if data.builds.iter().any(|b| {
+        let same = |b: &AppBuild| {
             b.listing_id == build.listing_id && b.version == build.version && b.os == build.os
-        }) {
+        };
+        if data
+            .builds
+            .iter()
+            .any(|b| same(b) && b.state != State::Rejected)
+        {
             return ready(Err(StoreError::Conflict));
         }
+        data.builds.retain(|b| !same(b));
+        let key = (
+            build.listing_id.clone(),
+            build.version.clone(),
+            Some(build.os.clone()),
+        );
+        data.claims.remove(&key);
         data.builds.push(build.clone());
         ready(Ok(()))
     }
@@ -626,7 +641,7 @@ impl ListingStore for MemoryStore {
         let mut builds: Vec<AppBuild> = data
             .builds
             .iter()
-            .filter(|b| b.listing_id == listing)
+            .filter(|b| b.listing_id == listing && !hidden(&self.hide_builds))
             .cloned()
             .collect();
         builds.sort_by(|a, b| (&a.version, &a.os).cmp(&(&b.version, &b.os)));

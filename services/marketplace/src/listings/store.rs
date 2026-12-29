@@ -126,7 +126,8 @@ pub trait ListingStore: Store {
         domain: &'a str,
     ) -> BoxFuture<'a, StoreResult<Vec<String>>>;
 
-    /// `Conflict` when the listing has that version.
+    /// `Conflict` when the listing has that version or a later one ([`super::newer`]), checked
+    /// and inserted at once, so of two uploads at once the older can't follow the newer.
     fn insert_version<'a>(&'a self, version: &'a ListingVersion) -> BoxFuture<'a, StoreResult<()>>;
     fn version<'a>(
         &'a self,
@@ -136,7 +137,8 @@ pub trait ListingStore: Store {
     /// The listing's versions, oldest first (by upload time, then version).
     fn versions<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<ListingVersion>>>;
 
-    /// `Conflict` when the version has a build for that OS.
+    /// `Conflict` when the version has a build for that OS, unless it was rejected: the new one
+    /// then replaces it, unclaimed (its log stays).
     fn insert_build<'a>(&'a self, build: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>>;
     /// The listing's app builds, by version, then OS.
     fn builds<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<AppBuild>>>;

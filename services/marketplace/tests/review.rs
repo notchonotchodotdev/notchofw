@@ -266,21 +266,26 @@ async fn new_permissions_are_flagged_against_the_last_approved_version() {
 #[tokio::test]
 async fn the_previous_version_is_the_latest_approved_below_this_one() {
     let (world, ada, rex) = listed().await;
+    let approved = async |version: &str, permission: &str| {
+        let manifest = with_permissions(version, &[permission], &[]);
+        let mut other = record(ID, version, State::Approved, 0);
+        let bytes = signed_code(&manifest, "x", &key(1), vec![]);
+        world.blobs.put(&other.blob, &bytes).await.unwrap();
+        other.manifest = manifest.to_string();
+        world.store.insert_version(&other).await.unwrap();
+    };
+    // 0.5.0 is approved too, but older.
+    approved("0.5.0", "clipboard.read").await;
     let first = with_permissions("1.0.0", &["storage"], &[]);
     upload(&world, &ada, &signed_code(&first, "x", &key(1), vec![])).await;
     world.listings.run_checks().await.unwrap();
     approve(&world, &rex, "1.0.0", None).await;
     publish(&world, "1.0.0", None).await;
-    // 0.5.0 is approved too, but older. 3.0.0 is approved but above 2.0.0 (a version recorded out
-    // of order, as an import or a race could leave it). So 2.0.0 is compared with 1.0.0.
-    for (version, permissions) in [("0.5.0", ["clipboard.read"]), ("3.0.0", ["openUrl"])] {
-        let mut other = record(ID, version, State::Approved, 0);
-        other.manifest = with_permissions(version, &permissions, &[]).to_string();
-        world.store.insert_version(&other).await.unwrap();
-    }
     let same = with_permissions("2.0.0", &["storage"], &[]);
     let bytes = signed_code(&same, "x", &key(1), vec![]);
     pending_file(&world, "2.0.0", &bytes, 1).await;
+    // 3.0.0, uploaded after 2.0.0, was approved first: it is above 2.0.0, so not compared.
+    approved("3.0.0", "openUrl").await;
     world.listings.run_checks().await.unwrap();
 
     let report = report_of(&mine(&world, &ada, "2.0.0").await);
@@ -538,7 +543,7 @@ async fn a_bundled_package_is_read_whole_up_to_one_byte_over_the_limit() {
 }
 
 #[tokio::test]
-async fn a_missing_file_leaves_its_upload_pending_and_the_rest_go_on() {
+async fn an_upload_whose_file_is_missing_is_rejected_and_the_rest_go_on() {
     let (world, ada, _) = listed().await;
     world
         .store
@@ -546,13 +551,26 @@ async fn a_missing_file_leaves_its_upload_pending_and_the_rest_go_on() {
         .await
         .unwrap();
     upload(&world, &ada, &signed(ID, "1.0.0", &key(1))).await;
-    let error = world.listings.run_checks().await.unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Account(accounts::Error::Internal(ref why)) if why == "quarantine/0.9.0 is missing"
-    ));
-    assert_eq!(mine(&world, &ada, "0.9.0").await.state, State::Pending);
-    assert_eq!(mine(&world, &ada, "1.0.0").await.state, State::InReview);
+    world
+        .store
+        .insert_build(&build_record(ID, "1.0.0", "linux"))
+        .await
+        .unwrap();
+    assert_eq!(world.listings.run_checks().await.unwrap(), 3);
+    let why = Some(
+        "automated checks failed: file: the uploaded file is missing; upload it again".to_owned(),
+    );
+    let old = mine(&world, &ada, "0.9.0").await;
+    assert_eq!((old.state, reason(&old)), (State::Rejected, why.clone()));
+    let view = mine(&world, &ada, "1.0.0").await;
+    assert_eq!(view.state, State::InReview);
+    let built = &view.builds[0];
+    assert_eq!(built.state, State::Rejected);
+    assert_eq!(built.review.as_ref().unwrap().reason, why);
+    let log = world.store.log(ID, "0.9.0").await.unwrap();
+    assert_eq!(log[0].actor, "checks");
+    // Rejected, it isn't checked again.
+    assert_eq!(world.listings.run_checks().await.unwrap(), 0);
 }
 
 #[tokio::test]

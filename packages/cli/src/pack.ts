@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Target } from "@notcho/test/environment";
-import { deflateSync, zipSync } from "fflate";
+import { deflateSync, strFromU8, unzipSync, zipSync } from "fflate";
 import { build, TARGET_FLAGS, targetOf } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
@@ -135,11 +136,29 @@ export async function pack(project: string, ports: Ports, target: Target, mustSi
   if (checked.finding) findings.push(checked.finding);
   const path = inProject(project, output);
   const replacing = ports.exists(path);
-  ports.writeBytes(path, archive);
+  const kept = "signature" in signed && countersigned(ports.readBytes(path), signed.signature);
+  if (!kept) ports.writeBytes(path, archive);
   report(findings, ports, TITLE);
-  ports.out(`${TITLE}: ${replacing ? "replaced" : "wrote"} ${output} (${files.size} files)`);
+  ports.out(
+    `${TITLE}: ${kept ? `kept the countersigned ${output}: its files are unchanged` : `${replacing ? "replaced" : "wrote"} ${output} (${files.size} files)`}`,
+  );
   if ("signature" in signed) ports.out(`${TITLE}: ${checked.verdict}`);
   return EXIT.ok;
+}
+
+/**
+ * Whether `existing` is this package as the marketplace countersigned it (ADR 0032 §4): its `notcho.sig` is `signature`
+ * with a countersignature added. An app build must bundle those very bytes, so packing again keeps them.
+ */
+function countersigned(existing: Uint8Array | undefined, signature: Uint8Array): boolean {
+  try {
+    const sig = unzipSync(existing as Uint8Array, { filter: (file) => file.name === SIGNATURE })[SIGNATURE] as Uint8Array;
+    const { countersignature, ...rest } = JSON.parse(strFromU8(sig));
+    return countersignature !== undefined && isDeepStrictEqual(rest, JSON.parse(strFromU8(signature)));
+  } catch {
+    // Not a package, or no signature that reads.
+    return false;
+  }
 }
 
 /** The package's bytes, deflated except what would pass the core's 100:1 limit, with a fixed time stamp. */

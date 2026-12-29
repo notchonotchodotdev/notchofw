@@ -125,11 +125,11 @@ async fn claims(store: &dyn ListingStore) {
         .await
         .unwrap();
     store
-        .insert_version(&version(id, "1.0.0", State::Pending, 1))
+        .insert_version(&version(id, "0.9.0", State::Approved, 1))
         .await
         .unwrap();
     store
-        .insert_version(&version(id, "0.9.0", State::Approved, 1))
+        .insert_version(&version(id, "1.0.0", State::Pending, 1))
         .await
         .unwrap();
     for os in ["macos", "windows"] {
@@ -164,6 +164,18 @@ async fn claims(store: &dyn ListingStore) {
     };
     assert!(store.transition(&reviewed, None).await.unwrap());
     assert!(!claim("1.0.0", Some("windows"), 1000).await);
+    // A build that replaces a rejected one starts unclaimed.
+    let rejected = Move {
+        os: Some("macos".to_owned()),
+        to: State::Rejected,
+        ..reviewed
+    };
+    assert!(store.transition(&rejected, None).await.unwrap());
+    store
+        .insert_build(&build(id, "1.0.0", "macos"))
+        .await
+        .unwrap();
+    assert!(claim("1.0.0", Some("macos"), 150).await);
 }
 
 /// The generation moves with each change the catalog and the revocation list are built from, and
@@ -274,15 +286,20 @@ async fn versions(store: &dyn ListingStore) {
     let later = version(id, "1.10.0", State::Pending, 5);
     let first = version(id, "1.2.0", State::Published, 2);
     let same_time = version(id, "1.9.0", State::Pending, 5);
-    for v in [&later, &first, &same_time] {
+    for v in [&first, &same_time, &later] {
         store.insert_version(v).await.unwrap();
     }
-    assert_eq!(
-        store
-            .insert_version(&version(id, "1.2.0", State::Pending, 7))
-            .await,
-        Err(StoreError::Conflict)
-    );
+    // Each version is above every one before it, by semver: checked as it is inserted, so two
+    // uploads at once can't both pass.
+    for older in ["1.2.0", "1.9.5", "1.10.0", "1.10.0-rc.1"] {
+        assert_eq!(
+            store
+                .insert_version(&version(id, older, State::Pending, 7))
+                .await,
+            Err(StoreError::Conflict),
+            "{older}"
+        );
+    }
     assert_eq!(
         store.version(id, "1.2.0").await.unwrap(),
         Some(first.clone())
@@ -311,11 +328,35 @@ async fn builds(store: &dyn ListingStore) {
     ] {
         store.insert_build(b).await.unwrap();
     }
+    // A build that is pending, in review, approved or published stays; a rejected one is replaced.
+    for os in ["macos", "windows"] {
+        assert_eq!(
+            store.insert_build(&build(id, "1.2.0", os)).await,
+            Err(StoreError::Conflict)
+        );
+    }
+    let mut rejected = build(id, "1.9.0", "macos");
+    rejected.state = State::Rejected;
+    rejected.reason = Some("bundle".to_owned());
+    rejected.report = Some("{}".to_owned());
+    store.insert_build(&rejected).await.unwrap();
+    let mut again = build(id, "1.9.0", "macos");
+    again.file = "Focus 2.dmg".to_owned();
+    again.sha256 = "sha256:c".to_owned();
+    again.size = 30;
+    again.blob = "quarantine/c".to_owned();
+    again.created_at = 9;
+    store.insert_build(&again).await.unwrap();
+    let found = store.builds(id).await.unwrap();
+    assert_eq!(found[3], again);
     assert_eq!(
-        store.insert_build(&build(id, "1.2.0", "macos")).await,
+        store.insert_build(&build(id, "1.9.0", "macos")).await,
         Err(StoreError::Conflict)
     );
-    let found = store.builds(id).await.unwrap();
+    let found: Vec<AppBuild> = found
+        .into_iter()
+        .filter(|b| b.version != "1.9.0" || b.os != "macos")
+        .collect();
     let keys: Vec<(&str, &str)> = found
         .iter()
         .map(|b| (b.version.as_str(), b.os.as_str()))
@@ -436,9 +477,9 @@ async fn review(store: &dyn ListingStore) {
         .await
         .unwrap();
     for v in [
-        version(id, "2.0.0", State::Pending, 9),
-        version(id, "1.0.0", State::Pending, 8),
         version(id, "0.9.0", State::Approved, 7),
+        version(id, "1.0.0", State::Pending, 8),
+        version(id, "2.0.0", State::Pending, 9),
     ] {
         store.insert_version(&v).await.unwrap();
     }
@@ -480,7 +521,8 @@ async fn review(store: &dyn ListingStore) {
         [
             pair("1.2.0", "macos"),
             pair("1.9.0", "linux"),
-            pair("1.0.0", "macos")
+            pair("1.0.0", "macos"),
+            pair("1.9.0", "macos")
         ]
     );
 

@@ -53,7 +53,7 @@ const FILE_NAME = /\/([\w-][\w.-]*)$/;
  */
 async function resignFeed(
   ports: Ports,
-  { native, project, path, label, token }: Record<"native" | "project" | "path" | "label" | "token", string>,
+  { native, project, path, label, token, saveAs }: Record<"native" | "project" | "path" | "label" | "token" | "saveAs", string>,
   version: Record<string, unknown>,
 ): Promise<string | undefined> {
   const { url, sha256 } = version;
@@ -71,6 +71,9 @@ async function resignFeed(
     ports.writeBytes(file, got.bytes);
     const signed = await ports.run(native, ["feed", feed, (url as string).slice(0, -name.length), file], project);
     if (signed.code !== 0) return nativeError(signed.stderr) || `the update feed of ${label} couldn't be signed`;
+    // ADR 0032 §4: an app build must bundle the countersigned package, so it replaces the one uploaded.
+    ports.writeBytes(join(project, saveAs), got.bytes);
+    ports.out(`saved the countersigned package as ${saveAs}: build your app with it`);
     const put = await call(ports, "PUT", `${path}/feed`, { bytes: ports.readBytes(feed) as Uint8Array, type: "application/json" }, token);
     if ("error" in put) return put.error;
     return put.status === 204 ? undefined : explain(put);
@@ -142,6 +145,7 @@ export function publishCommand(ports: Ports): Command {
       if (typeof id !== "string" || typeof version !== "string") return fail(`${MANIFEST} needs an id and a version: run notcho validate`);
       const path = `/v1/listings/${id}`;
       const label = `${id} ${version}`;
+      const saveAs = `${id}-${version}.notchoplugin`;
       const signIn = async () =>
         (await storedToken(ports, native.path)) ?? { error: "not signed in to the marketplace: run notcho login first" };
       if (feedOnly) {
@@ -157,9 +161,9 @@ export function publishCommand(ports: Ports): Command {
         if (found.state !== "published") {
           return fail(`${label} is ${found.state}, not published: there is no countersigned package to list`);
         }
-        return feedDone(await resignFeed(ports, { native: native.path, project, path, label, token: stored.token }, found.json));
+        return feedDone(await resignFeed(ports, { native: native.path, project, path, label, token: stored.token, saveAs }, found.json));
       }
-      const packagePath = join(project, `${id}-${version}.notchoplugin`);
+      const packagePath = join(project, saveAs);
       const packageBytes = ports.readBytes(packagePath);
       if (packageBytes === undefined) return fail(`${packagePath} doesn't exist: run notcho pack --sign first`);
       const missing = builds.find((build) => !ports.exists(build.path));
@@ -177,9 +181,17 @@ export function publishCommand(ports: Ports): Command {
         if (saved.status !== 200) return fail(explain(saved));
         ports.out(`saved the listing ${id}`);
       }
-      const uploaded = stateOf(await call(ports, "POST", `${path}/versions`, { bytes: packageBytes, type: "application/zip" }, token));
+      // Builds of a version uploaded already (the app is built after the version is published, ADR 0032 §4) go up alone.
+      const asked = builds.length > 0 ? await call(ports, "GET", `${path}/versions/${version}`, undefined, token) : undefined;
+      // Not found: the version isn't uploaded yet.
+      const already = asked !== undefined && ("error" in asked || asked.status !== 404);
+      const uploaded = stateOf(
+        already ? asked : await call(ports, "POST", `${path}/versions`, { bytes: packageBytes, type: "application/zip" }, token),
+      );
       if ("error" in uploaded) return fail(uploaded.error);
-      ports.out(`uploaded ${id} ${version}: ${uploaded.state}`);
+      ports.out(
+        already ? `${label} is uploaded already (${uploaded.state}): uploading its builds only` : `uploaded ${label}: ${uploaded.state}`,
+      );
       for (const build of builds) {
         const file = basename(build.path);
         const bytes = ports.readBytes(build.path) as Uint8Array;
@@ -205,7 +217,7 @@ export function publishCommand(ports: Ports): Command {
         ({ state, json } = polled);
       }
       if (state !== "published") return EXIT.failure;
-      return feedDone(await resignFeed(ports, { native: native.path, project, path, label, token }, json));
+      return feedDone(await resignFeed(ports, { native: native.path, project, path, label, token, saveAs }, json));
     },
   };
 }

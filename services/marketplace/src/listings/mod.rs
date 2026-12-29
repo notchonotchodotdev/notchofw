@@ -39,6 +39,7 @@ pub use source::{code_diff, pretty_code};
 pub use store::{
     BlockAction, BlockEvent, ListingQuery, ListingStore, Move, Published, VersionBlock,
 };
+pub use upload::newer;
 
 /// The largest plugin package (spec §12.1).
 pub const MAX_PACKAGE: usize = notcho_core::package::MAX_COMPRESSED as usize;
