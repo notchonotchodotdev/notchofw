@@ -51,6 +51,8 @@ pub struct MemoryStore {
     pub hide_builds: std::sync::atomic::AtomicBool,
     /// Another request changed the row first: each conditional change finds its condition gone.
     pub lose_races: std::sync::atomic::AtomicBool,
+    /// [`Self::lose_races`] for review transitions only, so a reviewer's TOTP step still counts.
+    pub lose_transitions: std::sync::atomic::AtomicBool,
     /// The database fails on each conditional change.
     pub fail_changes: std::sync::atomic::AtomicBool,
     /// The database fails on each ledger read.
@@ -693,7 +695,11 @@ impl ListingStore for MemoryStore {
         if self.failing() {
             return ready(Err(StoreError::Backend("database down".to_owned())));
         }
-        if self.lost() {
+        if self.lost()
+            || self
+                .lose_transitions
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
             return ready(Ok(false));
         }
         let mut data = self.data.lock().unwrap();

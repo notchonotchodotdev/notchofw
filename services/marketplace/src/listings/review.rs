@@ -18,6 +18,9 @@ pub struct Decision {
     pub approve: bool,
     #[serde(default)]
     pub reason: Option<String>,
+    /// A fresh TOTP code: every reviewer's action takes one.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// A version (or, with `os`, one of its builds) waiting for a reviewer.
@@ -133,6 +136,9 @@ impl Listings {
             reason: reason(decision)?,
             at: self.ports.clock.now(),
         };
+        self.market
+            .may_moderate(principal, decision.code.as_deref())
+            .await?;
         // Read before the change, so a failure here doesn't hide one already made.
         let owner = self.ports.store.account(&listing.account_id).await?;
         if !self.ports.store.transition(&change, None).await? {

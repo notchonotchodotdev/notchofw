@@ -18,8 +18,8 @@ use support::{BrokenStore, START, World};
 const ID: &str = "com.example.focus";
 
 /// An API where ada listed `ID` (1.0.0 published), bob is a week old and rex reviews; their
-/// tokens.
-async fn town() -> (Api, String, String, String) {
+/// tokens: ada's `publish:*` token and her session, bob's and rex's sessions.
+async fn town() -> (Api, String, String, String, String) {
     let api = Api::of(World::new());
     let ada = api.world.publisher_token("ada@example.com", &key(1)).await;
     let body = json!({ "kind": "plugin", "name": "Focus", "summary": "Keeps you on task" });
@@ -32,11 +32,12 @@ async fn town() -> (Api, String, String, String) {
         .insert_version(&record(ID, "1.0.0", State::Published, START))
         .await
         .unwrap();
+    let web = api.world.session("ada@example.com").await;
     let bob = api.world.session("bob@example.com").await;
     api.world.reviewer("rex@example.com").await;
     let rex = api.world.session("rex@example.com").await;
     api.world.clock.advance(MIN_ACCOUNT_AGE);
-    (api, ada, bob, rex)
+    (api, ada, web, bob, rex)
 }
 
 fn code(body: &Value) -> &str {
@@ -50,7 +51,7 @@ async fn delete(api: &Api, path: &str, token: &str) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn a_listing_page_adds_its_rating_and_pages_its_reviews() {
-    let (api, ada, bob, _) = town().await;
+    let (api, _, ada, bob, _) = town().await;
     let (status, body) = api.get(&format!("/v1/listings/{ID}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["id"], ID);
@@ -112,7 +113,7 @@ async fn a_listing_page_adds_its_rating_and_pages_its_reviews() {
 
 #[tokio::test]
 async fn rating_needs_a_signed_in_account_a_week_old() {
-    let (api, _, _, _) = town().await;
+    let (api, _, _, _, _) = town().await;
     let reviews = format!("/v1/listings/{ID}/reviews");
     let (status, body) = api
         .call(Method::POST, &reviews, None, Body::from("{}"))
@@ -140,7 +141,7 @@ async fn rating_needs_a_signed_in_account_a_week_old() {
 
 #[tokio::test]
 async fn reports_go_to_the_moderation_queue_and_are_decided_once() {
-    let (api, ada, bob, rex) = town().await;
+    let (api, _, ada, bob, rex) = town().await;
     let body = json!({ "listing": ID, "category": "impersonation", "text": "Not theirs" });
     let (status, made) = api.json(Method::POST, "/v1/reports", &bob, &body).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -166,10 +167,21 @@ async fn reports_go_to_the_moderation_queue_and_are_decided_once() {
     assert_eq!(body["reports"][0]["reporter"]["email"], "bob@example.com");
 
     let decide = format!("{queue}/{id}");
+    // A decision takes a fresh TOTP code with it.
     let decision = json!({ "resolve": false, "reason": "It is theirs" });
-    let (status, _) = api.json(Method::POST, &decide, &rex, &decision).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = api.json(Method::POST, &decide, &rex, &decision).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    let stepped = async || json!({ "resolve": false, "reason": "It is theirs", "code": api.fresh_code(&rex).await });
+    let (status, _) = api
+        .json(Method::POST, &decide, &rex, &stepped().await)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = api
+        .json(Method::POST, &decide, &rex, &stepped().await)
+        .await;
     assert_eq!(
         (status, code(&body)),
         (StatusCode::CONFLICT, "already_decided")
@@ -195,7 +207,7 @@ async fn reports_go_to_the_moderation_queue_and_are_decided_once() {
 
 #[tokio::test]
 async fn a_delisted_listing_reads_as_missing_and_its_developer_sees_why() {
-    let (api, ada, bob, rex) = town().await;
+    let (api, ada, web, bob, rex) = town().await;
     let takedown = json!({ "action": "delist", "listing": ID, "reason": "Malware" });
     let (status, body) = api
         .json(Method::POST, "/v1/moderation/takedowns", &bob, &takedown)
@@ -211,6 +223,15 @@ async fn a_delisted_listing_reads_as_missing_and_its_developer_sees_why() {
         (status, code(&body)),
         (StatusCode::BAD_REQUEST, "invalid_input")
     );
+    let (status, body) = api
+        .json(Method::POST, "/v1/moderation/takedowns", &rex, &takedown)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    let mut takedown = takedown;
+    takedown["code"] = json!(api.fresh_code(&rex).await);
     let (status, done) = api
         .json(Method::POST, "/v1/moderation/takedowns", &rex, &takedown)
         .await;
@@ -238,14 +259,11 @@ async fn a_delisted_listing_reads_as_missing_and_its_developer_sees_why() {
     }
     let (_, body) = api.get("/v1/listings").await;
     assert_eq!(body["listings"], json!([]));
-    let (status, body) = api
-        .call(
-            Method::GET,
-            &format!("/v1/listings/{ID}/takedowns"),
-            Some(&ada),
-            Body::empty(),
-        )
-        .await;
+    let takedowns = format!("/v1/listings/{ID}/takedowns");
+    // On the website: an API token doesn't read them.
+    let (status, body) = (api.call(Method::GET, &takedowns, Some(&ada), Body::empty())).await;
+    assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "forbidden"));
+    let (status, body) = (api.call(Method::GET, &takedowns, Some(&web), Body::empty())).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["takedowns"], json!([expected]));
     // The developer still edits it.
@@ -258,7 +276,7 @@ async fn a_delisted_listing_reads_as_missing_and_its_developer_sees_why() {
 
 #[tokio::test]
 async fn a_version_reads_while_its_listing_is_listed() {
-    let (api, _, _, _) = town().await;
+    let (api, _, _, _, _) = town().await;
     let (status, body) = api.get(&format!("/v1/listings/{ID}/versions/1.0.0")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["version"], "1.0.0");

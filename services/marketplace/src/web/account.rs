@@ -161,20 +161,43 @@ pub(super) struct DeviceQuery {
     code: Option<String>,
 }
 
-/// Where `notcho login` sends the developer: the code it shows, approved with a TOTP code.
-pub(super) async fn device_page(Session(_): Session, Q(query): Q<DeviceQuery>) -> Response {
+/// Where `notcho login` sends the developer: the code it shows, typed (never filled in from the
+/// link, RFC 8628 §5.4) and approved with a TOTP code. What the link's request asks for, and how
+/// long ago it started, is shown, so a link from someone else's request stands out.
+pub(super) async fn device_page(
+    State(town): Town,
+    Session(_): Session,
+    Q(query): Q<DeviceQuery>,
+) -> Result<Response, Failure> {
+    let market = town.listings().market();
+    let request = match query.code.as_deref() {
+        Some(code) => market.device_request(code).await?,
+        None => None,
+    };
+    let about = request.map_or_else(String::new, |(age, scopes)| {
+        let minutes = age / 60;
+        let ago = match minutes {
+            0 => "less than a minute ago".to_owned(),
+            1 => "1 minute ago".to_owned(),
+            _ => format!("{minutes} minutes ago"),
+        };
+        format!(
+            "<p>The link you opened is for a sign-in of notcho login that asks for {} and \
+             started {ago}. If you didn't just run notcho login yourself, close this page.</p>\n",
+            esc(&scopes.join(" "))
+        )
+    });
     let main = format!(
         "<h1>Sign in notcho login</h1>\n\
-         <p>Check that this code is the one notcho login shows.</p>\n\
+         {about}<p>Type the code notcho login shows.</p>\n\
          <form method=\"post\" action=\"/device\">\n\
          <label for=\"user_code\">Code shown by notcho login</label>\n\
-         <input id=\"user_code\" name=\"user_code\" value=\"{}\" autocomplete=\"off\" required>\n\
+         <input id=\"user_code\" name=\"user_code\" autocomplete=\"off\" required>\n\
          {CODE_FIELD}>\n\
          <button type=\"submit\" name=\"decision\" value=\"approve\">Approve</button>\n\
-         <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button>\n</form>",
-        esc(query.code.as_deref().unwrap_or_default())
+         <button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button>\n</form>"
     );
-    page(StatusCode::OK, "Sign in notcho login", &main)
+    Ok(page(StatusCode::OK, "Sign in notcho login", &main))
 }
 
 #[derive(Deserialize)]

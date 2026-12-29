@@ -622,6 +622,14 @@ impl World {
         );
     }
 
+    /// A fresh TOTP code of `who`'s, as a reviewer's or moderator's action takes: from 90 seconds
+    /// on, so a later time step than any used, and no more than 10 in 15 minutes.
+    pub async fn fresh_code(&self, who: &Principal) -> Option<String> {
+        self.clock.advance(90);
+        let account = self.store.account(&who.account.id).await.unwrap().unwrap();
+        Some(self.code(&account.totp_secret.unwrap()))
+    }
+
     /// The TOTP code for `secret` now.
     pub fn code(&self, secret: &[u8]) -> String {
         notcho_marketplace::totp::code(secret, self.clock.now() / 30)

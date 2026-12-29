@@ -110,6 +110,9 @@ impl Listings {
                 return Ok(self.ports.store.transition(&change, None).await?);
             }
         }
+        if self.blocked(&build.listing_id, &build.version).await? {
+            return Ok(false);
+        }
         let bytes = self.quarantined(&build.blob).await?;
         if let Some(why) = unbundled(&bytes, &version) {
             change.to = State::Rejected;

@@ -43,6 +43,7 @@ async fn published() -> (Api, String, String) {
     let yes = Decision {
         approve: true,
         reason: None,
+        code: world.fresh_code(&rex).await,
     };
     world
         .listings
@@ -111,7 +112,15 @@ async fn the_catalog_and_revocations_are_public_and_cached_briefly() {
 async fn a_reviewer_blocks_a_version_through_the_api() {
     let (api, ada, rex) = published().await;
     let path = format!("/v1/listings/{ID}/blocks");
+    // A reviewer's action takes a fresh TOTP code with it.
     let input = json!({ "versions": "1.0.0", "reason": "malware" });
+    let (status, body) = api.json(Method::POST, &path, &rex, &input).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    let input =
+        json!({ "versions": "1.0.0", "reason": "malware", "code": api.fresh_code(&rex).await });
     let (status, body) = api.json(Method::POST, &path, &rex, &input).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["plugin"], ID);
@@ -143,7 +152,8 @@ async fn a_reviewer_blocks_a_version_through_the_api() {
 async fn a_block_is_confirmed_appealed_and_lifted_through_the_api() {
     let (api, ada, rex) = published().await;
     let blocks = format!("/v1/listings/{ID}/blocks");
-    let input = json!({ "versions": "1.0.0", "reason": "malware" });
+    let input =
+        json!({ "versions": "1.0.0", "reason": "malware", "code": api.fresh_code(&rex).await });
     let (_, made) = api.json(Method::POST, &blocks, &rex, &input).await;
     api.world.reviewer("sam@example.com").await;
     let sam = api.world.session("sam@example.com").await;
@@ -170,30 +180,37 @@ async fn a_block_is_confirmed_appealed_and_lifted_through_the_api() {
     assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "forbidden"));
 
     let why = json!({ "reason": "checked" });
+    let stepped = async || json!({ "reason": "checked", "code": api.fresh_code(&sam).await });
     let act = |action: &str| format!("{blocks}/1/{action}");
     let (status, body) = api.json(Method::POST, &act("confirm"), &sam, &why).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    let (status, body) = (api.json(Method::POST, &act("confirm"), &sam, &stepped().await)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["events"][0]["action"], "confirm");
-    let (status, body) = api.json(Method::POST, &act("confirm"), &sam, &why).await;
+    let (status, body) = (api.json(Method::POST, &act("confirm"), &sam, &stepped().await)).await;
     assert_eq!(
         (status, code(&body)),
         (StatusCode::CONFLICT, "already_decided")
     );
     let (status, _) = api.json(Method::POST, &act("appeal"), &ada, &why).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = api.json(Method::POST, &act("lift"), &sam, &why).await;
+    let (status, body) = (api.json(Method::POST, &act("lift"), &sam, &stepped().await)).await;
     assert_eq!(
         (status, body["events"][2]["action"].as_str()),
         (StatusCode::OK, Some("lift"))
     );
     let (_, list) = api.get("/v1/revocations").await;
     assert_eq!(list["blocks"], json!([]));
-    // The developer reads the block and its history among the takedowns.
+    // The developer reads the block and its history among the takedowns, on the website.
+    let web = api.world.session("ada@example.com").await;
     let (_, seen) = api
         .call(
             Method::GET,
             &format!("/v1/listings/{ID}/takedowns"),
-            Some(&ada),
+            Some(&web),
             Body::empty(),
         )
         .await;
@@ -238,7 +255,9 @@ async fn a_version_is_pulled_through_the_api() {
 #[tokio::test]
 async fn a_delisted_listing_takes_no_feed() {
     let (api, ada, rex) = published().await;
-    let delist = json!({ "action": "delist", "listing": ID, "reason": "malware" });
+    let delist = json!({
+        "action": "delist", "listing": ID, "reason": "malware", "code": api.fresh_code(&rex).await
+    });
     let (status, _) = api
         .json(Method::POST, "/v1/moderation/takedowns", &rex, &delist)
         .await;
@@ -307,7 +326,7 @@ async fn the_owner_puts_a_feed_and_anyone_reads_it() {
 }
 
 #[tokio::test]
-async fn published_files_download_as_immutable() {
+async fn published_files_download_with_a_short_cache() {
     let (api, ada, _) = published().await;
     let (_, versions) = api
         .call(
@@ -324,7 +343,8 @@ async fn published_files_download_as_immutable() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         header(&headers, header::CACHE_CONTROL),
-        "public, max-age=31536000, immutable"
+        "public, max-age=300",
+        "a pulled or blocked file leaves caches within minutes"
     );
     assert_eq!(
         notcho_core::signature::hash(&bytes),

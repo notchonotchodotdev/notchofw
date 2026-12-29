@@ -18,8 +18,8 @@ use notcho_core::store::Shelf;
 use notcho_marketplace::accounts::{self, Principal};
 use notcho_marketplace::community::{Action, Rating, TakedownInput};
 use notcho_marketplace::listings::{
-    BlockInput, CATALOG_DAYS, Decision, Error, Kind, ListingInput, Move, SIGNER_ACTOR, State,
-    VersionView,
+    BlockAction, BlockInput, CATALOG_DAYS, Decision, Error, Kind, ListingInput, Move, SIGNER_ACTOR,
+    State, VersionView,
 };
 use notcho_marketplace::ports::{Blobs, Clock};
 use support::listing_contract::version as record;
@@ -81,10 +81,12 @@ async fn listed_in(world: World) -> (World, Principal, Principal) {
     (world, ada, rex)
 }
 
-fn yes() -> Decision {
+/// `rex`'s approval, with a fresh TOTP code.
+async fn yes(world: &World, rex: &Principal) -> Decision {
     Decision {
         approve: true,
         reason: Some("Looks good".to_owned()),
+        code: world.fresh_code(rex).await,
     }
 }
 
@@ -95,7 +97,7 @@ async fn approved(world: &World, ada: &Principal, rex: &Principal, bytes: &[u8])
     world.listings.run_checks().await.unwrap();
     world
         .listings
-        .decide(rex, ID, &made.version, None, &yes())
+        .decide(rex, ID, &made.version, None, &yes(world, rex).await)
         .await
         .unwrap();
     made.version
@@ -111,7 +113,7 @@ async fn approved_build(world: &World, ada: &Principal, rex: &Principal, file: &
     world.listings.run_checks().await.unwrap();
     world
         .listings
-        .decide(rex, ID, "1.0.0", Some("macos"), &yes())
+        .decide(rex, ID, "1.0.0", Some("macos"), &yes(world, rex).await)
         .await
         .unwrap();
 }
@@ -486,7 +488,7 @@ async fn published(world: &World, ada: &Principal, rex: &Principal, id: &str, ve
         world.listings.run_checks().await.unwrap();
         world
             .listings
-            .decide(rex, id, &made.version, None, &yes())
+            .decide(rex, id, &made.version, None, &yes(world, rex).await)
             .await
             .unwrap();
     }
@@ -564,6 +566,7 @@ async fn a_delisted_listing_leaves_the_catalog() {
         listing: ID.to_owned(),
         review: None,
         reason: "malware".to_owned(),
+        code: world.fresh_code(&rex).await,
     };
     world.community.take_down(&rex, &delist).await.unwrap();
     let file = world.catalog_file().await;
@@ -703,7 +706,14 @@ fn blocking(versions: &str, reason: &str) -> BlockInput {
     BlockInput {
         versions: versions.to_owned(),
         reason: reason.to_owned(),
+        code: None,
     }
+}
+
+/// `input` with a fresh TOTP code of `who`'s.
+async fn coded(world: &World, who: &Principal, mut input: BlockInput) -> BlockInput {
+    input.code = world.fresh_code(who).await;
+    input
 }
 
 #[tokio::test]
@@ -718,12 +728,9 @@ async fn a_reviewer_blocks_versions_and_the_list_and_catalog_follow() {
         }
     );
 
+    let input = coded(&world, &rex, blocking(" 1.1.0 ", " malware ")).await;
     let at = world.clock.now();
-    let made = world
-        .listings
-        .block(&rex, ID, &blocking(" 1.1.0 ", " malware "))
-        .await
-        .unwrap();
+    let made = world.listings.block(&rex, ID, &input).await.unwrap();
     assert_eq!((made.id, made.at, made.events.len()), (1, at, 0));
     let block = made.block;
     assert_eq!(
@@ -754,7 +761,11 @@ async fn a_reviewer_blocks_versions_and_the_list_and_catalog_follow() {
     assert_eq!(catalog.listings[0].release.version, "1.0.0");
     world
         .listings
-        .block(&rex, ID, &blocking("*", "stolen key"))
+        .block(
+            &rex,
+            ID,
+            &coded(&world, &rex, blocking("*", "stolen key")).await,
+        )
         .await
         .unwrap();
     let catalog = world.catalog_file().await;
@@ -768,13 +779,21 @@ async fn only_another_accounts_reviewer_blocks() {
     let (world, ada, rex) = listed().await;
     let error = world
         .listings
-        .block(&ada, ID, &blocking("1.0.0", "malware"))
+        .block(
+            &ada,
+            ID,
+            &coded(&world, &ada, blocking("1.0.0", "malware")).await,
+        )
         .await
         .unwrap_err();
     assert_eq!(error, Error::Account(accounts::Error::Forbidden));
     let error = world
         .listings
-        .block(&rex, "com.example.none", &blocking("1.0.0", "malware"))
+        .block(
+            &rex,
+            "com.example.none",
+            &coded(&world, &rex, blocking("1.0.0", "malware")).await,
+        )
         .await
         .unwrap_err();
     assert_eq!(error, Error::Account(accounts::Error::NotFound));
@@ -790,6 +809,7 @@ async fn a_block_needs_a_range_and_a_reason() {
         (blocking("1.0.0", "  "), "reason"),
         (blocking("1.0.0", &"x".repeat(1001)), "reason"),
     ] {
+        let input = coded(&world, &rex, input).await;
         let error = world.listings.block(&rex, ID, &input).await.unwrap_err();
         assert!(invalid(field)(&error), "{error:?}");
     }
@@ -797,7 +817,11 @@ async fn a_block_needs_a_range_and_a_reason() {
     let longest = "é".repeat(1000);
     let block = world
         .listings
-        .block(&rex, ID, &blocking("^1.0.0", &longest))
+        .block(
+            &rex,
+            ID,
+            &coded(&world, &rex, blocking("^1.0.0", &longest)).await,
+        )
         .await
         .unwrap();
     assert_eq!(block.block.reason, longest);
@@ -809,7 +833,11 @@ async fn a_signer_that_is_down_blocks_nothing() {
     world.signer.down.store(true, Ordering::SeqCst);
     let error = world
         .listings
-        .block(&rex, ID, &blocking("1.0.0", "malware"))
+        .block(
+            &rex,
+            ID,
+            &coded(&world, &rex, blocking("1.0.0", "malware")).await,
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -817,6 +845,46 @@ async fn a_signer_that_is_down_blocks_nothing() {
         Error::Account(accounts::Error::Upstream("kms down".to_owned()))
     );
     assert!(world.store.blocks().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_build_of_a_blocked_version_waits_until_the_block_is_lifted() {
+    let (world, ada, rex) = listed().await;
+    approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
+    world.listings.run_publish().await.unwrap();
+    let blocked = world
+        .listings
+        .block(
+            &rex,
+            ID,
+            &coded(&world, &rex, blocking("1.0.0", "malware")).await,
+        )
+        .await
+        .unwrap();
+    approved_build(&world, &ada, &rex, "Focus.dmg", b"a disk image").await;
+    assert_eq!(world.listings.run_publish().await.unwrap(), 0);
+    let built = &mine(&world, &ada, "1.0.0").await.builds[0];
+    assert_eq!((built.state, built.url.as_deref()), (State::Approved, None));
+    let path = format!("a/{ID}/1.0.0/macos/Focus.dmg");
+    assert_eq!(world.blobs.get(&path).await.unwrap(), None);
+    // Lifted, the block stops applying.
+    let sam = world.reviewer("sam@example.com").await;
+    let code = world.fresh_code(&sam).await;
+    world
+        .listings
+        .act_on_block(
+            &sam,
+            ID,
+            blocked.id,
+            BlockAction::Lift,
+            "a false alarm",
+            code.as_deref(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(world.listings.run_publish().await.unwrap(), 1);
+    let built = &mine(&world, &ada, "1.0.0").await.builds[0];
+    assert_eq!(built.state, State::Published);
 }
 
 // Update feeds.
@@ -1071,6 +1139,7 @@ async fn a_delisted_listings_feed_and_files_are_gone() {
         listing: ID.to_owned(),
         review: None,
         reason: "malware".to_owned(),
+        code: world.fresh_code(&rex).await,
     };
     world.community.take_down(&rex, &delist).await.unwrap();
     let gone = Error::Account(accounts::Error::NotFound);

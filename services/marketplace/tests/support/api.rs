@@ -64,6 +64,12 @@ impl Api {
         self.send(request).await
     }
 
+    /// A fresh TOTP code of the account of `token`'s, as a reviewer's action takes.
+    pub async fn fresh_code(&self, token: &str) -> String {
+        let who = self.world.principal(token).await;
+        self.world.fresh_code(&who).await.unwrap()
+    }
+
     pub async fn get(&self, path: &str) -> (StatusCode, Value) {
         self.call(Method::GET, path, None, Body::empty()).await
     }

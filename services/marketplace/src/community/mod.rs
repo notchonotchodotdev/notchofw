@@ -117,6 +117,16 @@ fn text(
     Ok(trimmed.to_owned())
 }
 
+/// Refuses an API token: what accounts write in the community (and the takedowns their
+/// developer reads) takes a session, so a `publish` token can't.
+fn session(principal: &Principal) -> Result<()> {
+    if principal.is_session() {
+        Ok(())
+    } else {
+        Err(accounts::Error::Forbidden.into())
+    }
+}
+
 fn reason(value: &str) -> Result<String> {
     text(
         value,
@@ -151,6 +161,9 @@ pub struct ReportDecision {
     /// Acted on (true), or nothing to act on (false).
     pub resolve: bool,
     pub reason: String,
+    /// A fresh TOTP code: every moderator's action takes one.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// A takedown: `delist` a listing or `hide` one of its reviews.
@@ -160,6 +173,9 @@ pub struct TakedownInput {
     pub listing: String,
     pub review: Option<String>,
     pub reason: String,
+    /// A fresh TOTP code: every moderator's action takes one.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// A listing's rating: how many, and their average.
@@ -351,6 +367,7 @@ impl Community {
         id: &str,
         input: &RatingInput,
     ) -> Result<RatingView> {
+        session(principal)?;
         let listing = self.listed(id).await?;
         let account = &principal.account;
         if listing.account_id == account.id {
@@ -388,6 +405,7 @@ impl Community {
 
     /// Deletes the request's account's review `review` of listing `id`.
     pub async fn delete_review(&self, principal: &Principal, id: &str, review: &str) -> Result<()> {
+        session(principal)?;
         let rating = self.find_review(id, review).await?;
         if rating.account_id != principal.account.id {
             return Err(accounts::Error::Forbidden.into());
@@ -407,6 +425,7 @@ impl Community {
         review: &str,
         reply: &str,
     ) -> Result<RatingView> {
+        session(principal)?;
         let listing = self.find(id).await?;
         if listing.account_id != principal.account.id {
             return Err(accounts::Error::Forbidden.into());
@@ -434,6 +453,7 @@ impl Community {
     /// Reports a listing, one of its versions or one of its reviews; the report's id. Each
     /// account's reports are rate-limited.
     pub async fn report(&self, principal: &Principal, input: &ReportInput) -> Result<String> {
+        session(principal)?;
         self.listings.market().count_report(principal).await?;
         let id = &input.listing;
         self.find(id).await?;
@@ -469,6 +489,7 @@ impl Community {
 
     /// The takedowns and version blocks of listing `id`, with their reasons, for its developer.
     pub async fn takedowns(&self, principal: &Principal, id: &str) -> Result<Takedowns> {
+        session(principal)?;
         let listing = self.find(id).await?;
         if listing.account_id != principal.account.id {
             return Err(accounts::Error::Forbidden.into());
@@ -550,6 +571,10 @@ impl Community {
             reason: reason(&decision.reason)?,
             at: self.now(),
         };
+        let market = self.listings.market();
+        market
+            .may_moderate(principal, decision.code.as_deref())
+            .await?;
         if !self.ports.store.moderate(&entry).await? {
             return Err(Error::AlreadyDecided);
         }
@@ -592,6 +617,10 @@ impl Community {
             reason,
             at: self.now(),
         };
+        let market = self.listings.market();
+        market
+            .may_moderate(principal, input.code.as_deref())
+            .await?;
         if !self.ports.store.moderate(&entry).await? {
             return Err(Error::AlreadyDecided);
         }

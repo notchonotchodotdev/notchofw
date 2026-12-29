@@ -69,6 +69,13 @@ impl Marketplace {
         Ok(())
     }
 
+    /// Whether the request may act as a reviewer or moderator: [`Self::may_review`] with a fresh
+    /// TOTP `code`, since a session alone (from an emailed link or GitHub) is one factor.
+    pub async fn may_moderate(&self, principal: &Principal, code: Option<&str>) -> Result<()> {
+        self.may_review(principal)?;
+        self.second_factor(principal, code).await
+    }
+
     /// Whether the request may review uploads: a session (not an API token) of a reviewer
     /// account with TOTP on.
     pub fn may_review(&self, principal: &Principal) -> Result<()> {

@@ -111,6 +111,12 @@ impl Listings {
             .collect())
     }
 
+    /// Whether a block not lifted takes version `version` of listing `id`.
+    pub(super) async fn blocked(&self, id: &str, version: &str) -> Result<bool> {
+        let blocks = self.served_blocks().await?;
+        Ok(blocks.iter().any(|b| b.covers(id, version)))
+    }
+
     /// The revocation list's blocks and unblocks, oldest first: every block not lifted, and the
     /// unblock its lift stored of each lifted one. Reminds the reviewers, once, of each overdue
     /// block: hosts fetch the list, which is built again once it changed or is an hour old, so the
@@ -156,8 +162,8 @@ impl Listings {
 
     /// Takes `action` on block `block` of listing `id`, for `why`: the listing's developer
     /// appeals; a reviewer confirms, upholds or lifts. Each is taken once, and nothing follows a
-    /// lift. Confirming and answering an appeal take a reviewer other than the one who blocked.
-    /// Answers the block as it is then.
+    /// lift. Confirming and answering an appeal take a reviewer other than the one who blocked,
+    /// and a reviewer's step a fresh TOTP `code`. Answers the block as it is then.
     pub async fn act_on_block(
         &self,
         principal: &Principal,
@@ -165,6 +171,7 @@ impl Listings {
         block: i64,
         action: BlockAction,
         why: &str,
+        code: Option<&str>,
     ) -> Result<BlockView> {
         let histories = self.histories(Some(id)).await?;
         let (blocker, mut view) = (histories.into_iter())
@@ -186,11 +193,15 @@ impl Listings {
                 return Err(invalid("action", "uphold answers an appeal; there is none"));
             }
         }
+        let why = reason(why)?;
+        if action != BlockAction::Appeal {
+            self.market.may_moderate(principal, code).await?;
+        }
         let event = BlockEvent {
             block,
             action,
             actor: principal.account.id.clone(),
-            reason: reason(why)?,
+            reason: why,
             at: self.ports.clock.now(),
             // Signed once, as the block is lifted: the revocation list serves it as kept.
             unblock: match action {

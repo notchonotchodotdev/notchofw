@@ -68,6 +68,7 @@ async fn desk_in(world: World, versions: &[&str]) -> Desk {
         let yes = Decision {
             approve: true,
             reason: None,
+            code: world.fresh_code(&rex).await,
         };
         world
             .listings
@@ -89,6 +90,7 @@ impl Desk {
         let input = BlockInput {
             versions: versions.to_owned(),
             reason: "malware".to_owned(),
+            code: self.world.fresh_code(&self.rex).await,
         };
         self.world
             .listings
@@ -103,8 +105,9 @@ impl Desk {
         block: i64,
         action: BlockAction,
     ) -> Result<BlockView, Error> {
+        let code = self.world.fresh_code(who).await;
         let listings = &self.world.listings;
-        listings.act_on_block(who, ID, block, action, " why ").await
+        (listings.act_on_block(who, ID, block, action, " why ", code.as_deref())).await
     }
 
     async fn catalog(&self) -> Catalog {
@@ -121,6 +124,11 @@ impl Desk {
     async fn served(&self) -> Vec<String> {
         let list = self.world.listings.revocations().await.unwrap();
         list.blocks.into_iter().map(|b| b.versions).collect()
+    }
+
+    /// Moves the clock on to `at`.
+    fn until(&self, at: i64) {
+        self.world.clock.advance(at - self.world.clock.now());
     }
 
     fn pull(&self, why: &str) -> PullInput {
@@ -174,8 +182,8 @@ async fn a_block_is_served_at_once_and_waits_for_a_second_reviewer() {
             Err(forbidden())
         );
     }
-    let at = d.world.clock.now();
     let confirmed = d.act(&d.sam, block.id, BlockAction::Confirm).await.unwrap();
+    let at = d.world.clock.now();
     assert_eq!(confirmed.events.len(), 1);
     let event = &confirmed.events[0];
     assert_eq!(
@@ -295,7 +303,7 @@ async fn an_unconfirmed_block_is_overdue_a_day_after_it_was_made() {
     d.act(&d.ada, confirmed.id, BlockAction::Appeal)
         .await
         .unwrap();
-    d.world.clock.advance(86_400 - 1);
+    d.until(waiting.at + 86_400 - 1);
     let open = d.world.listings.open_blocks(&d.sam).await.unwrap();
     assert_eq!(
         open.iter().map(|b| b.overdue).collect::<Vec<_>>(),
@@ -326,10 +334,30 @@ async fn a_lifted_block_leaves_the_list_and_the_catalog() {
     );
     assert_eq!(d.catalog().await.listings[0].release.version, "1.0.0");
     assert!(d.unblocks().await.is_empty());
+    // A blocked version's files aren't served, and the website doesn't show it.
+    let blocked = d.world.store.version(ID, "1.1.0").await.unwrap().unwrap();
+    let build = format!("a/{ID}/1.1.0/macos/Focus.zip");
+    d.world.blobs.put(&build, b"app").await.unwrap();
+    let gone = Err(not_found());
+    assert_eq!(d.world.listings.download(&blocked.blob).await, gone);
+    assert_eq!(d.world.listings.download(&build).await, gone);
+    let shown = |page: notcho_marketplace::listings::ListingView| {
+        page.versions
+            .into_iter()
+            .map(|v| v.version)
+            .collect::<Vec<_>>()
+    };
+    let page = d.world.listings.listing(ID).await.unwrap();
+    assert_eq!(shown(page), ["1.0.0"]);
     // The reviewer who blocked may lift their own block while no appeal waits.
     let lifted = d.act(&d.rex, block.id, BlockAction::Lift).await.unwrap();
     assert_eq!(lifted.events[0].action, BlockAction::Lift);
     assert!(d.served().await.is_empty());
+    // A lifted block stops applying.
+    assert!(d.world.listings.download(&blocked.blob).await.is_ok());
+    assert!(d.world.listings.download(&build).await.is_ok());
+    let page = d.world.listings.listing(ID).await.unwrap();
+    assert_eq!(shown(page), ["1.1.0", "1.0.0"]);
     // Hosts that kept it are told by a signed unblock naming it.
     let [unblock] = d.unblocks().await.try_into().unwrap();
     assert!(unblock.names(&block.block));
@@ -355,7 +383,9 @@ async fn a_lifted_block_leaves_the_list_and_the_catalog() {
             .is_empty()
     );
     // The developer still reads it, with its history.
-    let seen = d.world.community.takedowns(&d.ada, ID).await.unwrap();
+    let web = d.world.session(ADA).await;
+    let web = d.world.principal(&web).await;
+    let seen = d.world.community.takedowns(&web, ID).await.unwrap();
     assert_eq!(seen.blocks, [lifted]);
 }
 
@@ -441,7 +471,7 @@ async fn a_block_action_needs_a_known_block_of_the_listing_and_a_reason() {
     let block = d.block("1.0.0").await;
     let listings = &d.world.listings;
     let act = |id: &'static str, block: i64, why: &'static str| {
-        listings.act_on_block(&d.sam, id, block, BlockAction::Confirm, why)
+        listings.act_on_block(&d.sam, id, block, BlockAction::Confirm, why, None)
     };
     assert_eq!(act(ID, block.id + 1, "why").await, Err(not_found()));
     assert_eq!(
@@ -450,14 +480,22 @@ async fn a_block_action_needs_a_known_block_of_the_listing_and_a_reason() {
     );
     for why in ["  ", &"x".repeat(1001)] {
         let error = listings
-            .act_on_block(&d.sam, ID, block.id, BlockAction::Confirm, why)
+            .act_on_block(&d.sam, ID, block.id, BlockAction::Confirm, why, None)
             .await
             .unwrap_err();
         assert!(invalid("reason")(&error), "{error:?}");
     }
     let longest = "é".repeat(1000);
+    let code = d.world.fresh_code(&d.sam).await;
     let done = listings
-        .act_on_block(&d.sam, ID, block.id, BlockAction::Confirm, &longest)
+        .act_on_block(
+            &d.sam,
+            ID,
+            block.id,
+            BlockAction::Confirm,
+            &longest,
+            code.as_deref(),
+        )
         .await
         .unwrap();
     assert_eq!(done.events[0].reason, longest);
@@ -472,6 +510,105 @@ async fn only_reviewers_see_and_act_on_open_blocks() {
     for action in [BlockAction::Confirm, BlockAction::Lift] {
         assert_eq!(d.act(&bob, block.id, action).await, Err(forbidden()));
     }
+}
+
+// A reviewer's step-up.
+
+#[tokio::test]
+async fn reviewer_and_moderator_actions_take_a_fresh_totp_code() {
+    let d = desk(&["1.0.0"]).await;
+    let (world, community) = (&d.world, &d.world.community);
+    let made = world
+        .listings
+        .upload(&d.ada, ID, &signed(ID, "1.1.0", &key(1)))
+        .await
+        .unwrap();
+    world.listings.run_checks().await.unwrap();
+    let block = d.block("1.0.0").await;
+    let complaint = notcho_marketplace::community::ReportInput {
+        listing: ID.to_owned(),
+        version: None,
+        review: None,
+        category: notcho_marketplace::community::Category::Malware,
+        text: "It mines coins".to_owned(),
+    };
+    let report = community.report(&d.sam, &complaint).await.unwrap();
+    let decision = |code: Option<String>| Decision {
+        approve: true,
+        reason: None,
+        code,
+    };
+    let blocking = |code: Option<String>| BlockInput {
+        versions: "1.1.0".to_owned(),
+        reason: "malware".to_owned(),
+        code,
+    };
+    let resolving = |code: Option<String>| notcho_marketplace::community::ReportDecision {
+        resolve: true,
+        reason: "Blocked".to_owned(),
+        code,
+    };
+    let delisting = |code: Option<String>| notcho_marketplace::community::TakedownInput {
+        action: notcho_marketplace::community::Action::Delist,
+        listing: ID.to_owned(),
+        review: None,
+        reason: "Malware".to_owned(),
+        code,
+    };
+    let (listings, rex, sam) = (&world.listings, &d.rex, &d.sam);
+    let confirm = BlockAction::Confirm;
+    // Without a code, or with a wrong one, nothing is done.
+    for code in [None, Some("000000".to_owned())] {
+        let decided =
+            (listings.decide(rex, ID, &made.version, None, &decision(code.clone()))).await;
+        assert_eq!(decided.unwrap_err().code(), "invalid_code");
+        let blocked = listings.block(rex, ID, &blocking(code.clone())).await;
+        assert_eq!(blocked.unwrap_err().code(), "invalid_code");
+        let confirmed = listings.act_on_block(sam, ID, block.id, confirm, "why", code.as_deref());
+        assert_eq!(confirmed.await.unwrap_err().code(), "invalid_code");
+        let resolved = community
+            .decide_report(rex, &report, &resolving(code.clone()))
+            .await;
+        assert_eq!(resolved.unwrap_err().code(), "invalid_code");
+        let delisted = community.take_down(rex, &delisting(code)).await;
+        assert_eq!(delisted.unwrap_err().code(), "invalid_code");
+    }
+    let version = world
+        .store
+        .version(ID, &made.version)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(version.state, State::InReview);
+    assert_eq!(world.store.blocks().await.unwrap().len(), 1);
+    assert!(world.store.block_events().await.unwrap().is_empty());
+    assert_eq!(community.reports(rex).await.unwrap().len(), 1);
+    assert!(community.listing(ID).await.is_ok());
+
+    // A fresh code works once; the wrong ones counted against the account's tries.
+    world.clock.advance(15 * 60);
+    let code = world.fresh_code(sam).await;
+    let confirmed = listings.act_on_block(sam, ID, block.id, confirm, "why", code.as_deref());
+    confirmed.await.unwrap();
+    let lift = listings.act_on_block(sam, ID, block.id, BlockAction::Lift, "why", code.as_deref());
+    assert_eq!(lift.await.unwrap_err().code(), "invalid_code");
+    let code = world.fresh_code(rex).await;
+    let decided = listings
+        .decide(rex, ID, &made.version, None, &decision(code))
+        .await;
+    assert_eq!(decided.unwrap().state, State::Approved);
+    let code = world.fresh_code(rex).await;
+    listings.block(rex, ID, &blocking(code)).await.unwrap();
+    let code = world.fresh_code(rex).await;
+    community
+        .decide_report(rex, &report, &resolving(code))
+        .await
+        .unwrap();
+    let code = world.fresh_code(rex).await;
+    community.take_down(rex, &delisting(code)).await.unwrap();
+    assert!(community.listing(ID).await.is_err());
+    // The developer's appeal takes none.
+    d.act(&d.ada, block.id, BlockAction::Appeal).await.unwrap();
 }
 
 // Pulling a version (level 2).
@@ -691,13 +828,13 @@ async fn an_unblock_is_signed_once_when_its_block_is_lifted() {
 async fn reviewers_are_reminded_once_of_each_overdue_block() {
     let d = desk(&["1.0.0", "1.1.0", "1.2.0"]).await;
     let confirmed = d.block("1.0.0").await;
-    d.block("1.1.0").await;
+    let overdue = d.block("1.1.0").await;
     let lifted = d.block("1.2.0").await;
     d.act(&d.sam, confirmed.id, BlockAction::Confirm)
         .await
         .unwrap();
     d.act(&d.rex, lifted.id, BlockAction::Lift).await.unwrap();
-    d.world.clock.advance(86_400 - 1);
+    d.until(overdue.at + 86_400 - 1);
     let from = d.mail_count();
     d.unblocks().await;
     assert!(d.mailed(from).is_empty(), "not overdue yet");
@@ -746,7 +883,7 @@ async fn a_failing_database_fails_the_block_process() {
     assert!(listings.revocations().await.is_err());
     assert!(listings.open_blocks(&principal).await.is_err());
     assert!(listings.blocks_of(None).await.is_err());
-    let act = listings.act_on_block(&principal, ID, 1, BlockAction::Lift, "why");
+    let act = listings.act_on_block(&principal, ID, 1, BlockAction::Lift, "why", None);
     assert!(act.await.is_err());
     let pull = PullInput {
         reason: "why".to_owned(),

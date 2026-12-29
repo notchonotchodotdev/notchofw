@@ -120,10 +120,12 @@ async fn pending_file(world: &World, version: &str, bytes: &[u8], at: i64) {
     world.store.insert_version(&row).await.unwrap();
 }
 
-fn decision(approve: bool, reason: Option<&str>) -> Decision {
+/// `who`'s decision, with a fresh TOTP code.
+async fn decision(world: &World, who: &Principal, approve: bool, reason: Option<&str>) -> Decision {
     Decision {
         approve,
         reason: reason.map(str::to_owned),
+        code: world.fresh_code(who).await,
     }
 }
 
@@ -150,7 +152,13 @@ async fn publish(world: &World, version: &str, os: Option<&str>) {
 async fn approve(world: &World, rex: &Principal, version: &str, os: Option<&str>) {
     world
         .listings
-        .decide(rex, ID, version, os, &decision(true, None))
+        .decide(
+            rex,
+            ID,
+            version,
+            os,
+            &decision(world, rex, true, None).await,
+        )
         .await
         .unwrap();
 }
@@ -234,7 +242,13 @@ async fn new_permissions_are_flagged_against_the_last_approved_version() {
     world.listings.run_checks().await.unwrap();
     world
         .listings
-        .decide(&rex, ID, "1.5.0", None, &decision(false, Some("No")))
+        .decide(
+            &rex,
+            ID,
+            "1.5.0",
+            None,
+            &decision(&world, &rex, false, Some("No")).await,
+        )
         .await
         .unwrap();
 
@@ -898,7 +912,7 @@ async fn approving_moves_a_version_to_approved_and_logs_who() {
             ID,
             "1.0.0",
             None,
-            &decision(true, Some("  Looks fine ")),
+            &decision(&world, &rex, true, Some("  Looks fine ")).await,
         )
         .await
         .unwrap();
@@ -945,7 +959,13 @@ async fn rejecting_needs_a_reason_the_developer_sees() {
     for reason in [None, Some("  "), Some(long.as_str())] {
         let error = world
             .listings
-            .decide(&rex, ID, "1.0.0", None, &decision(false, reason))
+            .decide(
+                &rex,
+                ID,
+                "1.0.0",
+                None,
+                &decision(&world, &rex, false, reason).await,
+            )
             .await
             .unwrap_err();
         assert!(invalid("reason")(error), "{reason:?}");
@@ -953,14 +973,26 @@ async fn rejecting_needs_a_reason_the_developer_sees() {
     // A note with an approval has the same limit.
     let error = world
         .listings
-        .decide(&rex, ID, "1.0.0", None, &decision(true, Some(&long)))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            None,
+            &decision(&world, &rex, true, Some(&long)).await,
+        )
         .await
         .unwrap_err();
     assert!(invalid("reason")(error));
     let longest = "y".repeat(1000);
     let view = world
         .listings
-        .decide(&rex, ID, "1.0.0", None, &decision(false, Some(&longest)))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            None,
+            &decision(&world, &rex, false, Some(&longest)).await,
+        )
         .await
         .unwrap();
     assert_eq!(view.state, State::Rejected);
@@ -972,7 +1004,7 @@ async fn rejecting_needs_a_reason_the_developer_sees() {
 async fn only_what_is_in_review_is_decided() {
     let (world, ada, rex) = listed().await;
     upload(&world, &ada, &signed(ID, "1.0.0", &key(1))).await;
-    let yes = decision(true, None);
+    let yes = decision(&world, &rex, true, None).await;
     let error = world
         .listings
         .decide(&rex, ID, "1.0.0", None, &yes)
@@ -983,7 +1015,13 @@ async fn only_what_is_in_review_is_decided() {
     approve(&world, &rex, "1.0.0", None).await;
     let error = world
         .listings
-        .decide(&rex, ID, "1.0.0", None, &decision(false, Some("no")))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            None,
+            &decision(&world, &rex, false, Some("no")).await,
+        )
         .await
         .unwrap_err();
     assert_eq!(error, Error::NotInReview);
@@ -999,7 +1037,13 @@ async fn reviewers_dont_review_their_own_listings() {
     for result in [
         world
             .listings
-            .decide(&own, ID, "1.0.0", None, &decision(true, None))
+            .decide(
+                &own,
+                ID,
+                "1.0.0",
+                None,
+                &decision(&world, &own, true, None).await,
+            )
             .await
             .map(|_| ()),
         world.listings.review(&own, ID, "1.0.0").await.map(|_| ()),
@@ -1015,14 +1059,26 @@ async fn a_build_is_approved_only_after_its_version() {
     world.listings.run_checks().await.unwrap();
     let error = world
         .listings
-        .decide(&rex, ID, "1.0.0", Some("macos"), &decision(true, None))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            Some("macos"),
+            &decision(&world, &rex, true, None).await,
+        )
         .await
         .unwrap_err();
     assert_eq!(error, Error::VersionNotApproved);
     approve(&world, &rex, "1.0.0", None).await;
     let view = world
         .listings
-        .decide(&rex, ID, "1.0.0", Some("macos"), &decision(true, None))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            Some("macos"),
+            &decision(&world, &rex, true, None).await,
+        )
         .await
         .unwrap();
     assert_eq!(view.state, State::Approved);
@@ -1042,7 +1098,13 @@ async fn a_build_is_approved_only_after_its_version() {
     world.listings.run_checks().await.unwrap();
     let view = world
         .listings
-        .decide(&rex, ID, "1.0.0", Some("linux"), &decision(true, None))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            Some("linux"),
+            &decision(&world, &rex, true, None).await,
+        )
         .await
         .unwrap();
     assert_eq!(view.builds[0].os, "linux");
@@ -1061,7 +1123,7 @@ async fn a_build_can_be_rejected_before_its_version_is_decided() {
             ID,
             "1.0.0",
             Some("macos"),
-            &decision(false, Some("Unsigned")),
+            &decision(&world, &rex, false, Some("Unsigned")).await,
         )
         .await
         .unwrap();
@@ -1086,7 +1148,7 @@ async fn deciding_what_isnt_there_is_not_found() {
         .await
         .unwrap();
     world.listings.run_checks().await.unwrap();
-    let yes = decision(true, None);
+    let yes = decision(&world, &rex, true, None).await;
     for (id, version, os) in [
         (ID, "1.0.0", Some("linux")),
         (ID, "9.0.0", None),
@@ -1116,10 +1178,16 @@ async fn a_decision_another_reviewer_made_first_is_a_conflict() {
     let (world, ada, rex) = listed_in(World::with_store(store.clone())).await;
     upload(&world, &ada, &signed(ID, "1.0.0", &key(1))).await;
     world.listings.run_checks().await.unwrap();
-    store.lose_races.store(true, Ordering::SeqCst);
+    store.lose_transitions.store(true, Ordering::SeqCst);
     let error = world
         .listings
-        .decide(&rex, ID, "1.0.0", None, &decision(true, None))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            None,
+            &decision(&world, &rex, true, None).await,
+        )
         .await
         .unwrap_err();
     assert_eq!(error, Error::Account(accounts::Error::Conflict));
@@ -1136,7 +1204,13 @@ async fn developers_see_their_versions_states_and_reasons_newest_first() {
     world.listings.run_checks().await.unwrap();
     world
         .listings
-        .decide(&rex, ID, "1.10.0", None, &decision(false, Some("Crashes")))
+        .decide(
+            &rex,
+            ID,
+            "1.10.0",
+            None,
+            &decision(&world, &rex, false, Some("Crashes")).await,
+        )
         .await
         .unwrap();
 
@@ -1187,7 +1261,13 @@ async fn a_developers_session_lists_their_listings_with_every_version() {
     world.listings.run_checks().await.unwrap();
     world
         .listings
-        .decide(&rex, ID, "1.0.0", None, &decision(false, Some("Crashes")))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            None,
+            &decision(&world, &rex, false, Some("Crashes")).await,
+        )
         .await
         .unwrap();
 
@@ -1826,7 +1906,13 @@ async fn the_developer_is_mailed_each_decision() {
     assert!(world.mailer.notices.lock().unwrap().is_empty());
     world
         .listings
-        .decide(&rex, ID, "1.0.0", None, &decision(true, Some("Nice")))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            None,
+            &decision(&world, &rex, true, Some("Nice")).await,
+        )
         .await
         .unwrap();
     world
@@ -1836,7 +1922,7 @@ async fn the_developer_is_mailed_each_decision() {
             ID,
             "1.0.0",
             Some("macos"),
-            &decision(false, Some("Unsigned")),
+            &decision(&world, &rex, false, Some("Unsigned")).await,
         )
         .await
         .unwrap();
@@ -1889,7 +1975,13 @@ async fn a_decision_holds_when_its_notice_cant_be_mailed() {
     world.mailer.down.store(true, Ordering::SeqCst);
     let view = world
         .listings
-        .decide(&rex, ID, "1.0.0", None, &decision(true, None))
+        .decide(
+            &rex,
+            ID,
+            "1.0.0",
+            None,
+            &decision(&world, &rex, true, None).await,
+        )
         .await
         .unwrap();
     assert_eq!(view.state, State::Approved);

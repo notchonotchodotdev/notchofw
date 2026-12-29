@@ -72,12 +72,15 @@ impl Listings {
             .collect())
     }
 
-    /// `listing`'s public page.
+    /// `listing`'s public page: its published versions no block takes.
     pub(super) async fn view(&self, listing: Listing) -> Result<ListingView> {
         let account = self.ports.store.account(&listing.account_id).await?;
         let account = account.unwrap_or_default();
+        let blocks = self.served_blocks().await?;
         let mut versions = self.ports.store.versions(&listing.id).await?;
-        versions.retain(|v| v.state == State::Published);
+        versions.retain(|v| {
+            v.state == State::Published && !blocks.iter().any(|b| b.covers(&listing.id, &v.version))
+        });
         let builds = self.ports.store.builds(&listing.id).await?;
         let published = |b: &AppBuild| b.state == State::Published;
         let versions = self.newest_first(versions, &builds, published, false);

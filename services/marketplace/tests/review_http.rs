@@ -80,7 +80,16 @@ async fn a_reviewer_reads_a_version_and_decides_it() {
         .await;
     assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
 
+    // A decision takes a fresh TOTP code with it.
     let reject = json!({ "approve": false, "reason": "Crashes on launch" });
+    let (status, body) = api.json(Method::POST, &path, &rex, &reject).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    let reject = json!({
+        "approve": false, "reason": "Crashes on launch", "code": api.fresh_code(&rex).await
+    });
     let (status, body) = api.json(Method::POST, &path, &rex, &reject).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "rejected");
@@ -127,6 +136,7 @@ async fn a_build_is_decided_on_its_own_path() {
         (status, code(&body)),
         (StatusCode::CONFLICT, "version_not_approved")
     );
+    let approve = json!({ "approve": true, "code": api.fresh_code(&rex).await });
     let (status, _) = api
         .json(
             Method::POST,
@@ -136,6 +146,7 @@ async fn a_build_is_decided_on_its_own_path() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    let approve = json!({ "approve": true, "code": api.fresh_code(&rex).await });
     let (status, body) = api.json(Method::POST, &path, &rex, &approve).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["builds"][0]["state"], "approved");

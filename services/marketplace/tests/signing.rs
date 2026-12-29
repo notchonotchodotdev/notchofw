@@ -223,3 +223,63 @@ async fn other_systems_have_no_signature_check() {
         unverified("linux builds have no signature check")
     );
 }
+
+/// `len` pseudo-random bytes, which don't compress.
+fn noise(len: usize) -> Vec<u8> {
+    let mut x: u32 = 1;
+    (0..len)
+        .map(|_| {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (x >> 16) as u8
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_certificate_at_the_end_of_a_large_executable_is_found() {
+    // Authenticode's certificate table follows the image, megabytes past its headers.
+    let pad = 1 << 20;
+    let mut exe = image(Pe {
+        shift: pad,
+        ..PE32_PLUS
+    });
+    let certificate = exe.split_off(exe.len() - 16);
+    exe.extend(noise(pad as usize));
+    exe.extend(certificate);
+    assert_eq!(
+        windows(&exe).await,
+        signed(
+            "Focus/Focus.exe has an Authenticode signature; its certificate chain isn't verified \
+             here"
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_executable_too_large_or_too_compressed_isnt_inflated() {
+    let refused = unverified(
+        "Focus/Focus.exe is too large or too compressed to check here: check its signature by \
+         hand",
+    );
+    // Megabytes of zeros: compressed over 100 to 1, as a zip bomb is.
+    let mut bomb = image(PE32_PLUS);
+    bomb.extend(vec![0; 8 << 20]);
+    assert_eq!(windows(&bomb).await, refused);
+    // Declared larger than a build may be, though compressed under 100 to 1, or compressed over
+    // 100 to 1; at either limit it is still read.
+    let unsigned = unverified("Focus/Focus.exe has no Authenticode signature");
+    for (len, declared, expected) in [
+        (3 << 20, |_| 200 << 20, &unsigned),
+        (3 << 20, |_| (200 << 20) + 1, &refused),
+        (1 << 20, |compressed| compressed * 100, &unsigned),
+        (1 << 20, |compressed| compressed * 100 + 1, &refused),
+    ] as [(usize, fn(u32) -> u32, &Signing); 4]
+    {
+        let mut zip = zip_bytes(&[("Focus/Focus.exe", &noise(len))]);
+        let central = (zip.windows(4)).position(|w| w == b"PK\x01\x02").unwrap();
+        let compressed = u32::from_le_bytes(zip[central + 20..central + 24].try_into().unwrap());
+        let size = declared(compressed).to_le_bytes();
+        zip[central + 24..central + 28].copy_from_slice(&size);
+        assert_eq!(&check("windows", &zip).await, expected, "{len} {size:?}");
+    }
+}

@@ -362,6 +362,8 @@ async fn a_listing_page_shows_its_rating_and_pages_its_reviews() {
         web.world.clock.advance(1);
     }
     let review = web.world.community.reviews(ID, Some(1)).await.unwrap()[0].clone();
+    let ada = web.world.session("ada@example.com").await;
+    let ada = web.world.principal(&ada).await;
     web.world
         .community
         .reply(&ada, ID, &review.id, "Thanks <3")
@@ -407,6 +409,7 @@ async fn an_unknown_or_delisted_listing_is_not_found() {
         listing: ID.to_owned(),
         review: None,
         reason: "Spam".to_owned(),
+        code: web.world.fresh_code(&rex).await,
     };
     web.world
         .community
@@ -931,18 +934,31 @@ async fn the_device_page_approves_a_cli_sign_in_with_a_totp_code() {
     let (session, secret) = web.world.developer("ada@example.com").await;
     let cookie = format!("{COOKIE}={session}");
 
-    let page = web
-        .get(&format!("/device?code={}", started.user_code), &cookie)
-        .await;
+    // The link's code isn't filled in: the developer types the one notcho login shows (RFC 8628
+    // §5.4). The page shows what the link's request asks for and how long ago it started.
+    let link = format!("/device?code={}", started.user_code.to_lowercase());
+    let page = web.get(&link, &cookie).await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.has(&format!(
-        r#"<input id="user_code" name="user_code" value="{}" autocomplete="off" required>"#,
-        started.user_code
-    )));
+    assert!(page.has(r#"<input id="user_code" name="user_code" autocomplete="off" required>"#));
+    assert!(!page.has(&started.user_code));
+    assert!(page.has(
+        "<p>The link you opened is for a sign-in of notcho login that asks for publish:* and \
+         started less than a minute ago. If you didn't just run notcho login yourself, close \
+         this page.</p>"
+    ));
     assert!(page.has(r#"<button type="submit" name="decision" value="approve">"#));
     assert!(page.has(r#"<button type="submit" name="decision" value="deny">"#));
-    let blank = web.get("/device", &cookie).await;
-    assert!(blank.has(r#"name="user_code" value="""#));
+    web.world.clock.advance(60);
+    assert!(web.get(&link, &cookie).await.has("started 1 minute ago."));
+    web.world.clock.advance(70);
+    assert!(web.get(&link, &cookie).await.has("started 2 minutes ago."));
+    // Without a code, or with one that names no waiting request, there's nothing to show.
+    for path in ["/device", "/device?code=ABCD-EFGH"] {
+        let blank = web.get(path, &cookie).await;
+        assert_eq!(blank.status, StatusCode::OK);
+        assert!(blank.has(r#"name="user_code" autocomplete"#));
+        assert!(!blank.has("The link you opened"), "{path}");
+    }
 
     let code = web.world.code(&secret);
     let approved = web
@@ -970,6 +986,8 @@ async fn the_device_page_approves_a_cli_sign_in_with_a_totp_code() {
         .await
         .unwrap();
     assert_eq!(issued.scope, "publish:*");
+    // A decided request isn't shown.
+    assert!(!web.get(&link, &cookie).await.has("The link you opened"));
 
     // A code is decided once.
     let again = web

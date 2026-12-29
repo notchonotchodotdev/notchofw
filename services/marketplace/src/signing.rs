@@ -5,6 +5,8 @@
 //! notarization, or Authenticode's certificate chain and timestamp, needs Apple's and Microsoft's
 //! tools, which a verifier behind the same port can run.
 
+use std::io::{Cursor, Read};
+
 use notcho_core::package::{PackageArchive, ZipArchive};
 
 use crate::listings::MAX_BUILD;
@@ -15,6 +17,10 @@ const WIN_CERT_REVISION_2: u16 = 0x0200;
 const WIN_CERT_TYPE_PKCS_SIGNED_DATA: u16 = 0x0002;
 /// The security directory's index in the PE data directories.
 const SECURITY_DIRECTORY: usize = 4;
+/// How much of an executable is read for its headers.
+const HEAD: u64 = 4096;
+/// How far an executable may be compressed before it is taken for a zip bomb and not inflated.
+const MAX_RATIO: u64 = 100;
 
 pub struct SignatureShape;
 
@@ -48,8 +54,16 @@ fn shape(os: &str, bytes: &[u8]) -> Signing {
             else {
                 return Signing::Unverified("no .exe in the zip".to_owned());
             };
-            let image = zip.read(index, MAX_BUILD as u64).unwrap_or_default();
-            if authenticode(&image) {
+            let size = entries[index].size;
+            if size > MAX_BUILD as u64
+                || size > entries[index].compressed_size.saturating_mul(MAX_RATIO)
+            {
+                return Signing::Unverified(format!(
+                    "{exe} is too large or too compressed to check here: check its signature by \
+                     hand"
+                ));
+            }
+            if authenticode(bytes, index, size) {
                 Signing::Signed(format!(
                     "{exe} has an Authenticode signature; its certificate chain isn't verified here"
                 ))
@@ -88,33 +102,47 @@ fn macos(names: &[&str]) -> Signing {
     })
 }
 
-/// Whether a PE image's security directory holds an Authenticode `WIN_CERTIFICATE` that fits in
-/// it and in the file.
-fn authenticode(image: &[u8]) -> bool {
-    let u16_at = |at: usize| Some(u16::from_le_bytes(image.get(at..at + 2)?.try_into().ok()?));
-    let u32_at = |at: usize| {
-        let bytes = image.get(at..at + 4)?.try_into().ok()?;
+/// Whether executable `index` of the zip `bytes`, of `size` bytes, has a security directory
+/// holding an Authenticode `WIN_CERTIFICATE` that fits in it and in the file. It is inflated as a
+/// stream, kept only for its headers and the certificate's own 8-byte header, and never past
+/// `size`.
+fn authenticode(bytes: &[u8], index: usize, size: u64) -> bool {
+    let u16_at =
+        |data: &[u8], at: usize| Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?));
+    let u32_at = |data: &[u8], at: usize| {
+        let bytes = data.get(at..at + 4)?.try_into().ok()?;
         usize::try_from(u32::from_le_bytes(bytes)).ok()
     };
     let check = || -> Option<bool> {
-        let header = u32_at(0x3c)?;
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+        let mut image = archive.by_index(index).ok()?;
+        let mut head = Vec::new();
+        (&mut image).take(HEAD).read_to_end(&mut head).ok()?;
+        let header = u32_at(&head, 0x3c)?;
         let optional = header + 24;
-        let directories = match u16_at(optional)? {
+        let directories = match u16_at(&head, optional)? {
             0x10b => optional + 96,
             0x20b => optional + 112,
             _ => return None,
         };
         let security = directories + SECURITY_DIRECTORY * 8;
-        let (offset, size) = (u32_at(security)?, u32_at(security + 4)?);
-        let length = u32_at(offset)?;
+        let (offset, length) = (u32_at(&head, security)?, u32_at(&head, security + 4)?);
+        let shaped = head.starts_with(b"MZ")
+            && head.get(header..header + 4)? == b"PE\0\0"
+            && u32_at(&head, directories - 4)? > SECURITY_DIRECTORY
+            && (offset + length) as u64 <= size;
+        if !shaped {
+            return None;
+        }
+        // The certificate's header: what the head holds of it, then the rest from the stream.
+        let mut certificate: Vec<u8> = head.iter().skip(offset).take(8).copied().collect();
+        let skip = (offset as u64).saturating_sub(head.len() as u64);
+        std::io::copy(&mut (&mut image).take(skip), &mut std::io::sink()).ok()?;
+        (&mut image).take(8).read_to_end(&mut certificate).ok()?;
         Some(
-            image.starts_with(b"MZ")
-                && image.get(header..header + 4)? == b"PE\0\0"
-                && u32_at(directories - 4)? > SECURITY_DIRECTORY
-                && (8..=size).contains(&length)
-                && image.len() >= offset + size
-                && u16_at(offset + 4)? == WIN_CERT_REVISION_2
-                && u16_at(offset + 6)? == WIN_CERT_TYPE_PKCS_SIGNED_DATA,
+            (8..=length).contains(&u32_at(&certificate, 0)?)
+                && u16_at(&certificate, 4)? == WIN_CERT_REVISION_2
+                && u16_at(&certificate, 6)? == WIN_CERT_TYPE_PKCS_SIGNED_DATA,
         )
     };
     check() == Some(true)

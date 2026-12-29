@@ -262,8 +262,11 @@ impl FsBlobs {
         }
         let folder = target.parent().unwrap_or(&self.root);
         std::fs::create_dir_all(folder)?;
-        // Named after the target: two writers of one path write the same bytes.
-        let partial = folder.join(format!(".{}.part", path.replace('/', "_")));
+        // Each writer its own, so one can't rename another's half-written file into place.
+        let mut tag = [0; 8];
+        getrandom::fill(&mut tag).expect("the OS has randomness");
+        let tag = data_encoding::HEXLOWER.encode(&tag);
+        let partial = folder.join(format!(".{}.{tag}.part", path.replace('/', "_")));
         std::fs::write(&partial, bytes)?;
         std::fs::rename(&partial, &target)
     }

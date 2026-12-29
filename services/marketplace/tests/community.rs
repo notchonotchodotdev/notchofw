@@ -45,6 +45,8 @@ fn stars(stars: i32, text: &str) -> RatingInput {
 struct Town {
     world: World,
     ada: Principal,
+    /// Ada's `publish:*` API token.
+    ada_token: Principal,
     bob: Principal,
     cy: Principal,
     rex: Principal,
@@ -67,6 +69,10 @@ async fn town() -> Town {
             .await
             .unwrap();
     }
+    // Ada acts on her listings' community from the website.
+    let ada_token = ada;
+    let ada = world.session("ada@example.com").await;
+    let ada = world.principal(&ada).await;
     let bob = world.session("bob@example.com").await;
     let bob = world.principal(&bob).await;
     world
@@ -87,6 +93,7 @@ async fn town() -> Town {
     Town {
         world,
         ada,
+        ada_token,
         bob,
         cy,
         rex,
@@ -118,6 +125,7 @@ impl Town {
             listing: listing.to_owned(),
             review: review.map(str::to_owned),
             reason: "  breaks the rules ".to_owned(),
+            code: self.world.fresh_code(&self.rex).await,
         };
         self.world.community.take_down(&self.rex, &input).await
     }
@@ -134,6 +142,36 @@ fn report_of(listing: &str) -> ReportInput {
 }
 
 // Ratings and reviews.
+
+#[tokio::test]
+async fn community_writes_take_a_session_not_an_api_token() {
+    let t = town().await;
+    let community = &t.world.community;
+    let dan = (t.world)
+        .publisher("dan@example.com", &support::packages::key(2))
+        .await;
+    let ada = &t.ada_token;
+    t.world.clock.advance(MIN_ACCOUNT_AGE);
+    let review = t.rate(&t.bob, ID, stars(4, "Fine")).await.unwrap();
+    let mut bob = t.bob.clone();
+    bob.token = dan.token.clone();
+    let forbidden = "forbidden";
+    assert_eq!(code(t.rate(&dan, ID, stars(5, "")).await), forbidden);
+    let delete = community.delete_review(&bob, ID, &review).await;
+    assert_eq!(code(delete), forbidden);
+    let reply = community.reply(ada, ID, &review, "Thanks").await;
+    assert_eq!(code(reply), forbidden);
+    assert_eq!(
+        code(community.report(&dan, &report_of(ID)).await),
+        forbidden
+    );
+    assert_eq!(code(community.takedowns(ada, ID).await), forbidden);
+    // With a session each works.
+    assert!(community.reply(&t.ada, ID, &review, "Thanks").await.is_ok());
+    assert!(community.takedowns(&t.ada, ID).await.is_ok());
+    assert!(t.report(&report_of(ID)).await.is_ok());
+    assert!(community.delete_review(&t.bob, ID, &review).await.is_ok());
+}
 
 #[tokio::test]
 async fn an_account_rates_and_reviews_a_listing_once_and_edits_it() {
@@ -412,13 +450,14 @@ async fn only_reviewers_read_and_decide_reports() {
     let decision = ReportDecision {
         resolve: true,
         reason: "Delisted".to_owned(),
+        code: None,
     };
     assert_eq!(
         code(community.decide_report(&t.bob, &id, &decision).await),
         "forbidden"
     );
     // Nor do reviewers decide reports of their own listings.
-    let mut ada_reviews = t.ada.clone();
+    let mut ada_reviews = t.ada_token.clone();
     ada_reviews.account.reviewer = true;
     let session = t.world.session("ada@example.com").await;
     let mut ada_session = t.world.principal(&session).await;
@@ -436,15 +475,16 @@ async fn a_reviewer_resolves_or_dismisses_a_report_once_with_a_reason() {
     let first = t.report(&report_of(ID)).await.unwrap();
     let second = t.report(&report_of(ID)).await.unwrap();
     let community = &t.world.community;
-    let decide = |resolve: bool, reason: &str| ReportDecision {
+    let decide = async |resolve: bool, reason: &str| ReportDecision {
         resolve,
         reason: reason.to_owned(),
+        code: t.world.fresh_code(&t.rex).await,
     };
     for reason in ["  ".to_owned(), "a".repeat(1001)] {
         assert_eq!(
             code(
                 community
-                    .decide_report(&t.rex, &first, &decide(true, &reason))
+                    .decide_report(&t.rex, &first, &decide(true, &reason).await)
                     .await
             ),
             "invalid_input"
@@ -453,22 +493,23 @@ async fn a_reviewer_resolves_or_dismisses_a_report_once_with_a_reason() {
     assert_eq!(
         code(
             community
-                .decide_report(&t.rex, "nope", &decide(true, "x"))
+                .decide_report(&t.rex, "nope", &decide(true, "x").await)
                 .await
         ),
         "not_found"
     );
     community
-        .decide_report(&t.rex, &first, &decide(true, &"a".repeat(1000)))
+        .decide_report(&t.rex, &first, &decide(true, &"a".repeat(1000)).await)
         .await
         .unwrap();
     community
-        .decide_report(&t.rex, &second, &decide(false, "Not malware"))
+        .decide_report(&t.rex, &second, &decide(false, "Not malware").await)
         .await
         .unwrap();
+    let decided_at = t.world.clock.now();
     assert_eq!(
         community
-            .decide_report(&t.rex, &first, &decide(false, "x"))
+            .decide_report(&t.rex, &first, &decide(false, "x").await)
             .await,
         Err(Error::AlreadyDecided)
     );
@@ -476,7 +517,7 @@ async fn a_reviewer_resolves_or_dismisses_a_report_once_with_a_reason() {
     let stored = t.world.store.report(&second).await.unwrap().unwrap();
     assert_eq!(
         (stored.state, stored.decided_at),
-        (ReportState::Dismissed, Some(t.world.clock.now()))
+        (ReportState::Dismissed, Some(decided_at))
     );
     assert_eq!(
         t.world.store.report(&first).await.unwrap().unwrap().state,
@@ -523,7 +564,7 @@ async fn a_delisted_listing_leaves_search_and_the_public_reads_and_stays_on_reco
         [OTHER]
     );
     // Kept for the record: its developer and reviewers still reach it.
-    assert!(t.world.listings.uploads(&t.ada, ID).await.is_ok());
+    assert!(t.world.listings.uploads(&t.ada_token, ID).await.is_ok());
     assert_eq!(
         community.takedowns(&t.ada, ID).await.unwrap().takedowns,
         std::slice::from_ref(&done)
@@ -594,6 +635,7 @@ async fn only_reviewers_take_down_and_not_their_own_listings() {
         listing: ID.to_owned(),
         review: None,
         reason: " ".to_owned(),
+        code: None,
     };
     let community = &t.world.community;
     assert_eq!(
@@ -618,19 +660,24 @@ async fn decided_reports_and_hidden_reviews_go_a_year_after() {
     let hidden = t.rate(&t.bob, ID, stars(1, "")).await.unwrap();
     let kept = t.rate(&t.cy, ID, stars(5, "")).await.unwrap();
     t.take_down(Action::Hide, ID, Some(&hidden)).await.unwrap();
+    let hidden_at = t.world.clock.now();
     let decided = t.report(&report_of(ID)).await.unwrap();
     let open = t.report(&report_of(ID)).await.unwrap();
     let decision = ReportDecision {
         resolve: false,
         reason: "Fine".to_owned(),
+        code: t.world.fresh_code(&t.rex).await,
     };
     community
         .decide_report(&t.rex, &decided, &decision)
         .await
         .unwrap();
-    t.world.clock.advance(RETENTION - 1);
+    let decided_at = t.world.clock.now();
+    t.world
+        .clock
+        .advance(hidden_at + RETENTION - 1 - decided_at);
     assert_eq!(community.clean_up().await.unwrap(), 0);
-    t.world.clock.advance(1);
+    t.world.clock.advance(decided_at - hidden_at + 1);
     assert_eq!(community.clean_up().await.unwrap(), 2);
     let store = &t.world.store;
     assert_eq!(store.rating(&hidden).await.unwrap(), None);
@@ -666,6 +713,7 @@ async fn the_developer_sees_their_listings_blocks_and_why() {
         let block = BlockInput {
             versions: "1.0.0".to_owned(),
             reason: reason.to_owned(),
+            code: t.world.fresh_code(&t.rex).await,
         };
         made.push(t.world.listings.block(&t.rex, id, &block).await.unwrap());
     }

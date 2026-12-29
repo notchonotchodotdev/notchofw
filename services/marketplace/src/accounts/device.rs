@@ -72,24 +72,8 @@ impl Marketplace {
         code: Option<&str>,
     ) -> Result<()> {
         let account = Self::session_of(principal)?;
-        let typed: String = user_code
-            .chars()
-            .filter(char::is_ascii_alphabetic)
-            .map(|c| c.to_ascii_uppercase())
-            .collect();
-        let user_code = format!(
-            "{}-{}",
-            typed.get(..4).unwrap_or_default(),
-            typed.get(4..).unwrap_or_default()
-        );
-        let grant = match self.ports.store.device_by_user_code(&user_code).await? {
-            Some(grant)
-                if grant.expires_at > self.now() && grant.account_id.is_none() && !grant.denied =>
-            {
-                grant
-            }
-            _ => return Err(Error::InvalidToken),
-        };
+        let grant = self.waiting_device(user_code).await?;
+        let grant = grant.ok_or(Error::InvalidToken)?;
         let approver = if approve {
             self.second_factor(principal, code).await?;
             Some(account.id.as_str())
@@ -107,6 +91,32 @@ impl Marketplace {
         } else {
             Err(Error::InvalidToken)
         }
+    }
+
+    /// What the device page shows of the request user code `user_code` names while it waits:
+    /// its age in seconds and its scopes (RFC 8628 §5.4).
+    pub async fn device_request(&self, user_code: &str) -> Result<Option<(i64, Vec<String>)>> {
+        let grant = self.waiting_device(user_code).await?;
+        let started = |g: &DeviceGrant| g.expires_at - DEVICE_SECONDS;
+        Ok(grant.map(|g| (self.now() - started(&g), g.scopes)))
+    }
+
+    /// The request user code `user_code` names (typed in any case, with or without its dash),
+    /// if it is neither expired nor decided.
+    async fn waiting_device(&self, user_code: &str) -> Result<Option<DeviceGrant>> {
+        let typed: String = user_code
+            .chars()
+            .filter(char::is_ascii_alphabetic)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        let user_code = format!(
+            "{}-{}",
+            typed.get(..4).unwrap_or_default(),
+            typed.get(4..).unwrap_or_default()
+        );
+        let grant = self.ports.store.device_by_user_code(&user_code).await?;
+        let now = self.now();
+        Ok(grant.filter(|g| g.expires_at > now && g.account_id.is_none() && !g.denied))
     }
 
     /// RFC 8628 §3.4–3.5: the CLI's poll. An approved grant is redeemed once for an API token.

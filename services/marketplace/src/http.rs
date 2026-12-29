@@ -740,6 +740,9 @@ async fn block(
 #[derive(Deserialize)]
 struct Why {
     reason: String,
+    /// A fresh TOTP code, which a reviewer's step takes.
+    #[serde(default)]
+    code: Option<String>,
 }
 
 async fn act_on_block(
@@ -752,7 +755,14 @@ async fn act_on_block(
         return Err(Error::NotFound.into());
     };
     let view = shop
-        .act_on_block(&principal, &id, block, action, &why.reason)
+        .act_on_block(
+            &principal,
+            &id,
+            block,
+            action,
+            &why.reason,
+            why.code.as_deref(),
+        )
         .await?;
     Ok(Json(view).into_response())
 }
@@ -789,14 +799,11 @@ async fn feed(State(shop): Shop, Path(id): Path<String>) -> Result<Response, lis
     Ok(cached(shop.feed(&id).await?, "application/json"))
 }
 
-/// A published file: immutable, since its path names its content.
+/// A published file, cached briefly like the catalog: a pulled or blocked file must leave caches
+/// soon, and an app build's path doesn't name its content.
 async fn download(State(shop): Shop, uri: Uri) -> Result<Response, listings::Error> {
     let bytes = shop.download(uri.path().trim_start_matches('/')).await?;
-    let headers = [
-        (header::CONTENT_TYPE, "application/octet-stream"),
-        (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
-    ];
-    Ok((headers, bytes).into_response())
+    Ok(cached(bytes, "application/octet-stream"))
 }
 
 // Ratings, reviews, reports and takedowns (NOT-484). The listing's page and a version's are read

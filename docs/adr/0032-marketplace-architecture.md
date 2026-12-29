@@ -199,6 +199,16 @@ POST /v1/listings/{id}/versions/{v}/pull           developer or staff: pull a ve
 - **`notcho publish --feed <version>`** re-signs and uploads the feed for another published version, so a developer whose newest version was pulled drops it without checking out an older one. A `pulled` version, the pull's mail and the 400 `invalid_feed` refusal of a feed listing one each name that command.
 - **Kept unblocks are not pruned**, on hosts or in the list. A block carries no expiry and the revocation list isn't signed as a whole, so any older list that carried a block brings it back to a host that dropped its unblock; there is no point after which a replay can't. In the list, every block was served (it is served the moment it is made, and its signed entry is shown to its developer), and a host offline since still keeps it until it reads the unblock. An unblock is a few hundred bytes and lifts are rare; a block expiry would be the change that lets both prune.
 
+**Built (NOT-548, 2026-12-29)**, security fixes:
+
+- **A reviewer's actions take a fresh TOTP code.** A session comes from an emailed link or GitHub, one factor, and TOTP being on doesn't make it two. Every reviewer's and moderator's change (a review decision, a block, a block's `confirm`, `uphold` or `lift`, a report's decision, a takedown) takes a `code` in its body, checked like the step-up that makes an API token: each time step works once and counts against the account's TOTP tries, so a reviewer acts at most once a time step (30 seconds) and ten times in 15 minutes. That is enough for the review volume expected at launch; a step-up recorded on the session for some minutes (a new column on the session) is the way out if it isn't. Reads take none.
+- **A block applies to everything served.** A version a block takes (not lifted) leaves the listing's page, its files under `p/` and `a/` answer 404, and its approved app builds aren't published until the block is lifted: standalone apps never read the revocation list, so the block would otherwise do nothing for them.
+- **Downloads are cached 5 minutes**, not a year as `immutable`: a pulled or blocked file must leave a CDN's cache soon, and an app build's path names its version, not its content.
+- **Community writes take a session.** Rating, deleting a review, replying, reporting and reading a listing's takedowns refuse API tokens, which are publish-scoped for the CLI.
+- **The device page** (`notcho login`) no longer fills the code in from its link: the developer types it (RFC 8628 §5.4), and the page shows what the link's request asks for and how long ago it started.
+- **The signature check reads an `.exe` as a stream**, keeping its headers and the certificate's header only, and doesn't inflate one larger than a build may be or compressed over 100 to 1.
+- **The folder blob store** writes each file under its own random temporary name before renaming it into place, so two writers of one path can't rename each other's half-written file.
+
 ### 10. Data retention and privacy
 
 | Data                                              | Why                           | Kept                                                                                                                                                                                                                    |

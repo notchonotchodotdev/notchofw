@@ -68,3 +68,16 @@ async fn reading_a_folder_as_a_blob_fails() {
     let blobs = FsBlobs::new(dir.path().to_owned());
     assert!(blobs.get("quarantine/abc").await.is_err());
 }
+
+#[tokio::test]
+async fn each_write_has_its_own_temporary_file() {
+    // What another writer of the same path left half-written is never the file renamed into place.
+    let dir = tempfile::tempdir().unwrap();
+    let blobs = FsBlobs::new(dir.path().to_owned());
+    std::fs::create_dir_all(dir.path().join("quarantine/.quarantine_abc.part")).unwrap();
+    blobs.put("quarantine/abc", b"whole").await.unwrap();
+    assert_eq!(
+        blobs.get("quarantine/abc").await.unwrap().as_deref(),
+        Some(&b"whole"[..])
+    );
+}

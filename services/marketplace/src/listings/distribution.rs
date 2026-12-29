@@ -67,6 +67,9 @@ pub struct BlockInput {
     pub versions: String,
     /// Why, for the user and the developer.
     pub reason: String,
+    /// A fresh TOTP code: every reviewer's action takes one.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 impl Listings {
@@ -189,6 +192,9 @@ impl Listings {
         if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
             return Err(invalid("reason", "give a reason of up to 1000 characters"));
         }
+        self.market
+            .may_moderate(principal, input.code.as_deref())
+            .await?;
         // Read before the block, so a failure here doesn't hide one already made.
         let owner = self.owner_email(id).await?;
         let at = self.ports.clock.now();
@@ -272,7 +278,7 @@ impl Listings {
     }
 
     /// A published file, by its path (`p/<id>/<version>/…` or `a/<id>/<version>/…`, ADR 0032 §3);
-    /// none once its listing is delisted or its version isn't published (pulled).
+    /// none once its listing is delisted, its version isn't published (pulled) or a block takes it.
     // shortcut: the service serves these from the blob store until R2's CDN serves the paths.
     pub async fn download(&self, path: &str) -> Result<Vec<u8>> {
         let segment = |s: &str| {
@@ -293,6 +299,7 @@ impl Listings {
         let published = self.ports.store.version(listing, version).await?;
         if published.is_none_or(|v| v.state != State::Published)
             || community::delisted(self.ports.store.as_ref(), listing).await?
+            || self.blocked(listing, version).await?
         {
             return Err(accounts::Error::NotFound.into());
         }
