@@ -369,11 +369,13 @@ struct DecideInput {
 async fn decide_device(
     State(market): Market,
     Auth(principal): Auth,
+    ClientIp(ip): ClientIp,
     Body(input): Body<DecideInput>,
 ) -> Result<StatusCode, Error> {
     market
         .decide_device(
             &principal,
+            &ip,
             &input.user_code,
             input.approve,
             input.code.as_deref(),

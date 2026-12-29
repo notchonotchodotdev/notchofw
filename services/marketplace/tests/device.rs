@@ -58,7 +58,13 @@ async fn a_device_code_is_approved_in_the_browser_and_redeemed_by_the_cli() {
     let typed = format!(" {} ", started.user_code.replace('-', "").to_lowercase());
     world
         .market
-        .decide_device(&principal, &typed, true, Some(&world.code(&secret)))
+        .decide_device(
+            &principal,
+            support::IP,
+            &typed,
+            true,
+            Some(&world.code(&secret)),
+        )
         .await
         .unwrap();
 
@@ -86,7 +92,7 @@ async fn a_denied_code_ends_with_access_denied_once() {
     // Denying needs no second factor.
     world
         .market
-        .decide_device(&principal, &started.user_code, false, None)
+        .decide_device(&principal, support::IP, &started.user_code, false, None)
         .await
         .unwrap();
     assert_eq!(
@@ -110,7 +116,13 @@ async fn approving_needs_totp_and_a_good_code() {
     assert_eq!(
         world
             .market
-            .decide_device(&principal, &started.user_code, true, Some("123456"))
+            .decide_device(
+                &principal,
+                support::IP,
+                &started.user_code,
+                true,
+                Some("123456")
+            )
             .await,
         Err(Error::SecondFactorRequired)
     );
@@ -119,14 +131,20 @@ async fn approving_needs_totp_and_a_good_code() {
     assert_eq!(
         world
             .market
-            .decide_device(&principal, &started.user_code, true, None)
+            .decide_device(&principal, support::IP, &started.user_code, true, None)
             .await,
         Err(Error::InvalidCode)
     );
     assert_eq!(
         world
             .market
-            .decide_device(&principal, &started.user_code, true, Some("000000"))
+            .decide_device(
+                &principal,
+                support::IP,
+                &started.user_code,
+                true,
+                Some("000000")
+            )
             .await,
         Err(Error::InvalidCode)
     );
@@ -145,27 +163,27 @@ async fn a_code_is_decided_once_and_unknown_codes_are_refused() {
         .await;
     world
         .market
-        .decide_device(&principal, &started.user_code, false, None)
+        .decide_device(&principal, support::IP, &started.user_code, false, None)
         .await
         .unwrap();
     assert_eq!(
         world
             .market
-            .decide_device(&principal, &started.user_code, false, None)
+            .decide_device(&principal, support::IP, &started.user_code, false, None)
             .await,
         Err(Error::InvalidToken)
     );
     assert_eq!(
         world
             .market
-            .decide_device(&principal, "BCDF-GHJK", false, None)
+            .decide_device(&principal, support::IP, "BCDF-GHJK", false, None)
             .await,
         Err(Error::InvalidToken)
     );
     assert_eq!(
         world
             .market
-            .decide_device(&principal, "", false, None)
+            .decide_device(&principal, support::IP, "", false, None)
             .await,
         Err(Error::InvalidToken)
     );
@@ -177,6 +195,7 @@ async fn a_code_is_decided_once_and_unknown_codes_are_refused() {
         .market
         .decide_device(
             &principal,
+            support::IP,
             &approved.user_code,
             true,
             Some(&world.code(&secret)),
@@ -186,7 +205,7 @@ async fn a_code_is_decided_once_and_unknown_codes_are_refused() {
     assert_eq!(
         world
             .market
-            .decide_device(&principal, &approved.user_code, false, None)
+            .decide_device(&principal, support::IP, &approved.user_code, false, None)
             .await,
         Err(Error::InvalidToken)
     );
@@ -203,7 +222,7 @@ async fn a_code_expires_after_10_minutes() {
     assert_eq!(
         world
             .market
-            .decide_device(&principal, &started.user_code, false, None)
+            .decide_device(&principal, support::IP, &started.user_code, false, None)
             .await,
         Err(Error::InvalidToken)
     );
@@ -301,6 +320,7 @@ async fn bad_device_requests_get_the_rfc_errors() {
         .market
         .decide_device(
             &world.principal(&session).await,
+            support::IP,
             &started.user_code,
             true,
             Some(&world.code(&secret)),
@@ -323,6 +343,7 @@ async fn a_grant_another_poll_redeemed_first_is_not_redeemed_again() {
         .market
         .decide_device(
             &world.principal(&session).await,
+            support::IP,
             &started.user_code,
             true,
             Some(&world.code(&secret)),

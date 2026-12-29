@@ -1233,3 +1233,30 @@ async fn the_device_page_shows_an_account_20_requests_an_hour() {
         assert!(!limited.has("publish:*"));
     }
 }
+
+#[tokio::test]
+async fn the_device_page_doesnt_deny_past_an_accounts_lookups() {
+    let web = Web::new();
+    let started = web
+        .world
+        .market
+        .start_device("notcho-cli", "publish:*", support::IP)
+        .await
+        .unwrap();
+    let cookie = web.signed_in("ada@example.com").await;
+    let guess = [("user_code", "BCDF-GHJK"), ("decision", "deny")];
+    for _ in 0..20 {
+        let denied = web.post("/device", &cookie, &guess).await;
+        assert_eq!(denied.status, StatusCode::BAD_REQUEST);
+    }
+    let deny = [
+        ("user_code", started.user_code.as_str()),
+        ("decision", "deny"),
+    ];
+    let limited = web.post("/device", &cookie, &deny).await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    // The request still waits for its own developer.
+    let other = web.signed_in("bea@example.com").await;
+    let typed = [("user_code", started.user_code.as_str())];
+    assert!(web.post("/device", &other, &typed).await.has("publish:*"));
+}

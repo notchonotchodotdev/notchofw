@@ -33,8 +33,8 @@ const DEACTIVATION_WINDOW: i64 = 30 * 86_400;
 const REFRESHES: u32 = 60;
 const REFRESH_WINDOW: i64 = 3600;
 /// Device page lookups of a user code per account, and per connecting IP, an hour (NOT-552): a
-/// sign-in looks its code up twice (the link, then the typed code), so a developer has room, but
-/// nobody can probe codes for the scopes of others' requests.
+/// sign-in looks its code up three times (the link, the typed code, the decision; NOT-554), so a
+/// developer has room, but nobody can probe codes for others' requests or deny them.
 const LOOKUPS_PER_ACCOUNT: u32 = 20;
 const LOOKUPS_PER_IP: u32 = 60;
 const LOOKUP_WINDOW: i64 = 3600;

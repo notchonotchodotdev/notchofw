@@ -63,15 +63,19 @@ impl Marketplace {
         )
     }
 
-    /// The browser's answer to a user code: approving needs a TOTP code, denying doesn't.
+    /// The browser's answer to a user code: approving needs a TOTP code, denying doesn't. Each
+    /// counts as a lookup by `principal` from `ip` (NOT-554), so guessed codes can't deny others'
+    /// requests; `RateLimited` past the limit.
     pub async fn decide_device(
         &self,
         principal: &Principal,
+        ip: &str,
         user_code: &str,
         approve: bool,
         code: Option<&str>,
     ) -> Result<()> {
         let account = Self::session_of(principal)?;
+        self.limit_lookup(principal, ip).await?;
         let grant = self.waiting_device(user_code).await?;
         let grant = grant.ok_or(Error::InvalidToken)?;
         let approver = if approve {

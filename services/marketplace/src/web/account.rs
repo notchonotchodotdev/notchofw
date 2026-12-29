@@ -255,7 +255,7 @@ pub(super) async fn decide_device(
     let code = Some(form.code.as_str()).filter(|code| !code.is_empty());
     town.listings()
         .market()
-        .decide_device(&principal, &form.user_code, approve, code)
+        .decide_device(&principal, &ip, &form.user_code, approve, code)
         .await?;
     Ok(if approve {
         done(

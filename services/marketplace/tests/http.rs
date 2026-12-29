@@ -594,6 +594,36 @@ async fn the_device_grant_routes_speak_rfc_8628() {
     );
 }
 
+#[tokio::test]
+async fn deciding_past_the_lookup_limit_is_rate_limited() {
+    let api = Api::new();
+    let session = api.session("ada@example.com").await;
+    let guess = json!({ "user_code": "BCDF-GHJK", "approve": false });
+    for _ in 0..20 {
+        let denied = api
+            .call(
+                Method::POST,
+                "/v1/auth/device/decide",
+                Some(&session),
+                Some(guess.clone()),
+            )
+            .await;
+        assert_eq!(denied.status, StatusCode::BAD_REQUEST);
+    }
+    let refused = api
+        .call(
+            Method::POST,
+            "/v1/auth/device/decide",
+            Some(&session),
+            Some(guess),
+        )
+        .await;
+    assert_eq!(
+        (refused.status, error(&refused)),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+}
+
 fn url_encode(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }

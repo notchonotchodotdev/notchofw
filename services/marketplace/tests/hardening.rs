@@ -230,6 +230,56 @@ async fn a_network_looks_up_60_device_codes_an_hour() {
     assert_eq!(fourth("2001:db8:0:1::1").await, Ok(None));
 }
 
+#[tokio::test]
+async fn deciding_a_device_code_counts_as_a_lookup() {
+    // NOT-554: denying needs no TOTP code, so guessed codes must count, or anyone signed in could
+    // cancel others' `notcho login` requests.
+    let world = World::new();
+    let started = (world.market)
+        .start_device("notcho-cli", "publish:*", IP)
+        .await
+        .unwrap();
+    let (session, secret) = world.developer("ada@example.com").await;
+    let ada = world.principal(&session).await;
+    let market = &world.market;
+    for _ in 0..19 {
+        let guess = market.decide_device(&ada, IP, "BCDF-GHJK", false, None);
+        assert_eq!(guess.await, Err(Error::InvalidToken));
+    }
+    assert_eq!(market.device_request(&ada, IP, "BCDF-GHJK").await, Ok(None));
+    // Past the limit neither deny nor approve decides, and the request still waits.
+    let deny = market.decide_device(&ada, IP, &started.user_code, false, None);
+    assert_eq!(deny.await, Err(Error::RateLimited));
+    let code = world.code(&secret);
+    let approve = market.decide_device(&ada, IP, &started.user_code, true, Some(&code));
+    assert_eq!(approve.await, Err(Error::RateLimited));
+    let bea = world
+        .principal(&world.session("bea@example.com").await)
+        .await;
+    let waiting = market.device_request(&bea, IP, &started.user_code).await;
+    assert!(waiting.unwrap().is_some());
+
+    // The connecting network's lookups count too.
+    let mut others = Vec::new();
+    for n in 0..3 {
+        let session = world.session(&format!("user{n}@example.com")).await;
+        others.push(world.principal(&session).await);
+    }
+    for n in 0..60 {
+        let guess = market.decide_device(&others[n / 20], "198.51.100.1", "BCDF-GHJK", false, None);
+        assert_eq!(guess.await, Err(Error::InvalidToken));
+    }
+    let deny = market.decide_device(&bea, "198.51.100.1", &started.user_code, false, None);
+    assert_eq!(deny.await, Err(Error::RateLimited));
+    assert!(
+        market
+            .device_request(&bea, IP, &started.user_code)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
 // TOTP.
 
 #[tokio::test]
@@ -335,7 +385,7 @@ async fn a_grant_decided_meanwhile_by_another_request_isnt_decided_again() {
     assert_eq!(
         world
             .market
-            .decide_device(&principal, &started.user_code, false, None)
+            .decide_device(&principal, support::IP, &started.user_code, false, None)
             .await,
         Err(Error::InvalidToken)
     );
