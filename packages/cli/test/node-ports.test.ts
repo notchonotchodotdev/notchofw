@@ -226,20 +226,21 @@ describe("node ports", () => {
       const ports = createNodePorts("1.0.0");
       const changes: string[] = [];
       const stop = ports.watch(dir, (path) => changes.push(path));
-      // A watcher may start reporting a moment after it is made, so the file is written until a change is seen.
+      // A watcher may start reporting a moment after it is made, and macOS's fseventsd falls tens of seconds behind on a busy
+      // Mac (NOT-555), so the file is written until a change is seen.
       let n = 0;
       await vi.waitFor(
         () => {
           writeFileSync(join(dir, "src dir", "a.ts"), String(n++));
           expect(changes).toContain("src dir/a.ts");
         },
-        { timeout: 10_000, interval: 100 },
+        { timeout: 90_000, interval: 100 },
       );
       stop();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 120_000);
 
   it("names a changed path with forward slashes, or none when the platform doesn't say", () => {
     // Windows reports backslashes, and some platforms no name at all; every CI checks coverage.

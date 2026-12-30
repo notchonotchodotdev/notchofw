@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Browser, chromium, type Locator, type Page } from "playwright";
@@ -38,9 +38,32 @@ afterAll(async () => {
   rmSync(work, { recursive: true, force: true });
 });
 
-/** Runs `notcho dev` on `projects`, opens the simulator once every plugin loaded, and stops both after `flow`. */
-async function simulate(projects: string[], flow: (page: Page, notch: Locator) => Promise<void>) {
+/**
+ * Waits until a watcher hears a write under `work` made after the flows' own: macOS's fseventsd falls tens of seconds behind
+ * on a busy Mac and hands each watcher the changes it hadn't yet passed on, so `notcho dev` would take a plugin's setup for a
+ * save and reload it mid-flow (NOT-555).
+ */
+async function settled() {
+  const mark = join(work, ".settled");
+  await new Promise<void>((resolve) => {
+    // A watcher may start reporting a moment after it is made, so the mark is written until it is heard.
+    const again = setInterval(() => writeFileSync(mark, ""), 100);
+    const watcher = watch(work, { recursive: true }, (_event, file) => {
+      if (file !== ".settled") return;
+      clearInterval(again);
+      watcher.close();
+      resolve();
+    });
+  });
+}
+
+/**
+ * Runs `notcho dev` on `projects`, opens the simulator once every plugin loaded, and stops both after `flow`, which also gets
+ * what `notcho dev` has said so far.
+ */
+async function simulate(projects: string[], flow: (page: Page, notch: Locator, said: () => string) => Promise<void>) {
   if (!installed) return void console.warn("not run: Chromium isn't installed; run bunx playwright install chromium");
+  await settled();
   const dev: ChildProcess = spawn("bun", [join(repo, "packages", "cli", "src", "bin.ts"), "dev", "--no-open", ...projects], {
     cwd: repo,
     env: { ...process.env, NOTCHO_DEV_HOST: join(repo, "target", "debug", `notcho-dev-host${exe}`) },
@@ -64,7 +87,7 @@ async function simulate(projects: string[], flow: (page: Page, notch: Locator) =
     // The notch is on the display the simulator starts with; the others' notches are hidden.
     const notch = page.locator(".notch:not([data-state=hidden])");
     await expect.poll(() => notch.getAttribute("data-state"), { timeout: 5_000 }).toBe("idle");
-    await flow(page, notch);
+    await flow(page, notch, () => said);
   } catch (error) {
     throw new Error(`${error}\nnotcho dev said:\n${said}`);
   } finally {
@@ -121,7 +144,7 @@ function Counter() {
 export default definePlugin({ expanded: Counter });
 `;
     writeFileSync(source, plugin("Count"));
-    await simulate([counter], async (page, notch) => {
+    await simulate([counter], async (page, notch, said) => {
       const open = async () => {
         await page.mouse.move(5, 900);
         await expect.poll(state(notch), { timeout: 5_000 }).toBe("idle");
@@ -135,6 +158,8 @@ export default definePlugin({ expanded: Counter });
 
       // A save rebuilds and reloads it: the new code, with the count it had, on the panel that stayed open (NOT-493).
       writeFileSync(source, plugin("Total"));
+      // The save reaches the watcher through fseventsd, which can be tens of seconds behind (NOT-555).
+      await expect.poll(said, { timeout: 180_000 }).toMatch(/notcho dev: reloaded /);
       await expect.poll(() => notch.innerText(), { timeout: 30_000 }).toContain("Total 2");
       expect(await state(notch)()).toBe("expanded");
 
@@ -155,12 +180,22 @@ export default definePlugin({ expanded: Counter });
       await hover(page, notch);
       // An alert comes before a widget (§9.3).
       await expect.poll(owner(notch, "expanded")).toBe("dev.notcho.fixture.alert");
+      // Every state the notch goes through from here, with the page it shows, so a busy Mac's slow frames miss none (NOT-555).
+      await notch.evaluate((element) => {
+        const seen: string[] = [];
+        (window as unknown as { seen: string[] }).seen = seen;
+        // Each frame sets the state again; only a change is kept.
+        const note = () => {
+          const now = `${element.dataset.state} ${element.querySelector("[data-slot=expanded]")?.getAttribute("data-plugin")}`;
+          if (seen.at(-1) !== now) seen.push(now);
+        };
+        new MutationObserver(note).observe(element, { attributeFilter: ["data-state"] });
+      });
       await notch.getByText("Alert in 3 s").click();
       await page.mouse.move(5, 900);
-      await expect.poll(state(notch), { timeout: 5_000 }).toBe("idle");
-      await expect.poll(state(notch), { timeout: 5_000 }).toBe("expanded");
-      await expect.poll(owner(notch, "expanded")).toBe("dev.notcho.fixture.alert");
-      await expect.poll(state(notch), { timeout: 5_000 }).toBe("idle");
+      // The pointer gone, the notch closes; the alert opens it again on its own, on its page, and it closes once more.
+      const seen = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen.join(", "));
+      await expect.poll(seen, { timeout: 30_000 }).toMatch(/\b(?:collapsing|idle) .*\bexpanded dev\.notcho\.fixture\.alert\b.*\bidle \S+$/);
     });
   });
 });
