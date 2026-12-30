@@ -177,9 +177,9 @@ impl Logger for Forward {
 struct Decode(Arc<Watch>);
 
 impl Decoder for Decode {
-    fn decode(&self, read: Read, done: Decoded) {
+    fn decode(&self, read: Read, side: u32, done: Decoded) {
         self.0.touch();
-        InlineDecoder.decode(read, done);
+        InlineDecoder.decode(read, side, done);
     }
 }
 

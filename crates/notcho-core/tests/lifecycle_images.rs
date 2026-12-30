@@ -23,6 +23,7 @@ use notcho_core::permissions::Permissions;
 use notcho_core::sandbox::{FakeEngine, JobError, Load, Outbound};
 use notcho_core::scheduler::ClockScheduler;
 use notcho_protocol::bridge::LoadInfo;
+use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
 use notcho_protocol::permission::Permission;
 use notcho_protocol::tree::Mode;
 use serde_json::{Value as Json, json};
@@ -80,19 +81,19 @@ fn stack(children: Vec<Json>) -> Json {
 
 /// A decoder that keeps each job until the test runs it, as a worker thread would later.
 #[derive(Default)]
-struct HeldDecoder(Mutex<Vec<(Read, Decoded)>>);
+struct HeldDecoder(Mutex<Vec<(Read, u32, Decoded)>>);
 
 impl Decoder for HeldDecoder {
-    fn decode(&self, read: Read, done: Decoded) {
-        lock(&self.0).push((read, done));
+    fn decode(&self, read: Read, side: u32, done: Decoded) {
+        lock(&self.0).push((read, side, done));
     }
 }
 
 impl HeldDecoder {
     fn run_all(&self) {
         let jobs = std::mem::take(&mut *lock(&self.0));
-        for (read, done) in jobs {
-            done(read().and_then(|bytes| decode_image(&bytes)));
+        for (read, side, done) in jobs {
+            done(read().and_then(|bytes| decode_image(&bytes, side)));
         }
     }
 }
@@ -479,6 +480,43 @@ fn install(files: &dyn PluginFiles, assets: &[(&str, Vec<u8>)]) {
 fn sizes(rig: &Rig) -> Vec<(String, u32, u32)> {
     let images = rig.images().into_iter();
     images.map(|(_, src, i)| (src, i.width, i.height)).collect()
+}
+
+fn display(id: &str, scale: f64) -> DisplayInfo {
+    let bounds = Rect::new(0.0, 0.0, 1920.0, 1080.0).unwrap();
+    DisplayInfo::new(
+        DisplayId::new(id).unwrap(),
+        bounds,
+        scale,
+        None,
+        30.0,
+        false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn images_are_kept_at_the_largest_connected_displays_scale() {
+    for displays in [
+        [display("a", 2.0), display("b", 3.0)],
+        [display("a", 3.0), display("b", 2.0)],
+    ] {
+        let mut rig = Rig::new(Arc::new(InlineDecoder));
+        rig.life.displays_changed(&displays);
+        install(&*rig.files, &[(COVER, png(2000, 1000))]);
+        rig.render(json!({ "expanded": image(COVER) }));
+        assert_eq!(sizes(&rig), [(COVER.to_owned(), 1920, 960)]);
+    }
+}
+
+#[test]
+fn without_a_display_images_are_kept_at_2x() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    rig.life.displays_changed(&[display("a", 3.0)]);
+    rig.life.displays_changed(&[]);
+    install(&*rig.files, &[(COVER, png(2000, 1000))]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert_eq!(sizes(&rig), [(COVER.to_owned(), 1280, 640)]);
 }
 
 #[test]

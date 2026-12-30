@@ -11,8 +11,9 @@ use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
     Caller, Decoded, Decoder, Exchange, FetchRequest, FetchResponse, Fetcher, HttpError,
     HttpResponse, IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, InlineDecoder,
-    MAX_CONCURRENT, MAX_IMAGE_FETCHES, MAX_IMAGE_SIDE, MAX_SHOWN_SIDE, MemoryHttpClient, Purpose,
-    Read, Scope, ThreadDecoder, decode_image,
+    MAX_CONCURRENT, MAX_IMAGE_CACHE_BYTES, MAX_IMAGE_FETCHES, MAX_IMAGE_SIDE, MAX_SHOWN_SIDE,
+    MemoryHttpClient, Purpose, Read, Scope, ThreadDecoder, decode_image, image_cache_bytes,
+    shown_side,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
@@ -80,7 +81,7 @@ fn every_supported_format_decodes_to_rgba() {
         ImageFormat::Gif,
         ImageFormat::WebP,
     ] {
-        let image = decode_image(&encoded(3, 2, format)).unwrap();
+        let image = decode_image(&encoded(3, 2, format), 1280).unwrap();
         assert_eq!((image.width, image.height), (3, 2), "{format:?}");
         assert_eq!(image.rgba.len(), 3 * 2 * 4, "{format:?}");
         assert!(
@@ -106,39 +107,42 @@ fn a_gif_shows_its_first_frame() {
             encoder.encode_frame(frame).unwrap();
         }
     }
-    let image = decode_image(&bytes).unwrap();
+    let image = decode_image(&bytes, 1280).unwrap();
     assert_eq!(&image.rgba[..4], &RED.0);
 }
 
 #[test]
 fn an_svg_is_refused_even_when_it_claims_to_be_a_png() {
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
-    assert_eq!(decode_image(svg), Err(ImageError::Unsupported));
+    assert_eq!(decode_image(svg, 1280), Err(ImageError::Unsupported));
     let xml = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>"#;
-    assert_eq!(decode_image(xml), Err(ImageError::Unsupported));
+    assert_eq!(decode_image(xml, 1280), Err(ImageError::Unsupported));
 }
 
 #[test]
 fn other_formats_and_garbage_are_refused() {
     let bmp = [b"BM".as_slice(), &[0; 60]].concat();
-    assert_eq!(decode_image(&bmp), Err(ImageError::Unsupported));
-    assert_eq!(decode_image(b""), Err(ImageError::Unsupported));
-    assert_eq!(decode_image(b"hello, world"), Err(ImageError::Unsupported));
+    assert_eq!(decode_image(&bmp, 1280), Err(ImageError::Unsupported));
+    assert_eq!(decode_image(b"", 1280), Err(ImageError::Unsupported));
+    assert_eq!(
+        decode_image(b"hello, world", 1280),
+        Err(ImageError::Unsupported)
+    );
 }
 
 #[test]
 fn each_side_is_capped_at_4096_pixels() {
     assert_eq!(MAX_IMAGE_SIDE, 4096);
-    assert!(decode_image(&png(4096, 1)).is_ok());
-    assert!(decode_image(&png(1, 4096)).is_ok());
-    assert_eq!(decode_image(&png(4097, 1)), Err(ImageError::TooLarge));
-    assert_eq!(decode_image(&png(1, 4097)), Err(ImageError::TooLarge));
+    assert!(decode_image(&png(4096, 1), 1280).is_ok());
+    assert!(decode_image(&png(1, 4096), 1280).is_ok());
+    assert_eq!(decode_image(&png(4097, 1), 1280), Err(ImageError::TooLarge));
+    assert_eq!(decode_image(&png(1, 4097), 1280), Err(ImageError::TooLarge));
 }
 
 #[test]
 fn an_image_larger_than_the_panel_shows_is_scaled_down_keeping_its_aspect_ratio() {
     // The widest panel, 640 pt, at 2×.
-    assert_eq!(MAX_SHOWN_SIDE, 1280);
+    assert_eq!(shown_side(2.0), 1280);
     for ((width, height), shown) in [
         ((2560, 1280), (1280, 640)),
         ((1280, 2560), (640, 1280)),
@@ -148,7 +152,7 @@ fn an_image_larger_than_the_panel_shows_is_scaled_down_keeping_its_aspect_ratio(
         ((1280, 1280), (1280, 1280)),
         ((1280, 7), (1280, 7)),
     ] {
-        let image = decode_image(&png(width, height)).unwrap();
+        let image = decode_image(&png(width, height), 1280).unwrap();
         assert_eq!((image.width, image.height), shown, "{width} × {height}");
         assert_eq!(
             image.rgba.len(),
@@ -164,9 +168,58 @@ fn an_image_larger_than_the_panel_shows_is_scaled_down_keeping_its_aspect_ratio(
 }
 
 #[test]
+fn an_image_is_scaled_down_to_the_side_it_is_decoded_for() {
+    for ((width, height), side, shown) in [
+        ((4096, 2048), 1920, (1920, 960)),
+        ((1500, 3), 1920, (1500, 3)),
+        ((1000, 10), 640, (640, 6)),
+    ] {
+        let image = decode_image(&png(width, height), side).unwrap();
+        assert_eq!(
+            (image.width, image.height),
+            shown,
+            "{width} × {height} at {side}"
+        );
+    }
+}
+
+#[test]
+fn the_kept_side_is_the_widest_panel_at_the_display_scale() {
+    for (scale, side) in [
+        (1.0, 640),
+        (1.25, 800),
+        (1.5, 960),
+        (1.75, 1120),
+        (2.0, 1280),
+        (2.5, 1600),
+        (3.0, 1920),
+    ] {
+        assert_eq!(shown_side(scale), side, "{scale}×");
+    }
+}
+
+#[test]
+fn a_scale_outside_1_to_3_is_clamped_and_one_that_is_not_a_number_is_2x() {
+    assert_eq!(MAX_SHOWN_SIDE, 1920);
+    for (scale, side) in [
+        (0.0, 640),
+        (-2.0, 640),
+        (0.5, 640),
+        (f64::NEG_INFINITY, 640),
+        (3.01, 1920),
+        (4.0, 1920),
+        (8.0, 1920),
+        (f64::INFINITY, 1920),
+        (f64::NAN, 1280),
+    ] {
+        assert_eq!(shown_side(scale), side, "{scale}×");
+    }
+}
+
+#[test]
 fn a_huge_image_is_refused_from_its_header_before_any_pixel_is_read() {
     assert_eq!(
-        decode_image(&png_header(10_000, 10_000)),
+        decode_image(&png_header(10_000, 10_000), 1280),
         Err(ImageError::TooLarge)
     );
 }
@@ -182,9 +235,9 @@ fn a_truncated_image_is_malformed() {
         let bytes = encoded(64, 64, format);
         let truncated = &bytes[..bytes.len() / 2];
         assert!(
-            matches!(decode_image(truncated), Err(ImageError::Malformed(_))),
+            matches!(decode_image(truncated, 1280), Err(ImageError::Malformed(_))),
             "{format:?}: {:?}",
-            decode_image(truncated).map(|i| (i.width, i.height))
+            decode_image(truncated, 1280).map(|i| (i.width, i.height))
         );
     }
 }
@@ -231,16 +284,32 @@ fn image(width: u32) -> Image {
 #[test]
 fn the_default_cache_fits_the_host_memory_budget_and_three_of_the_largest_kept_images() {
     assert_eq!(IMAGE_CACHE_BYTES, 24 * 1024 * 1024);
-    let largest = (MAX_SHOWN_SIDE * MAX_SHOWN_SIDE * 4) as usize;
+    let largest = (1280 * 1280 * 4) as usize;
     assert!(IMAGE_CACHE_BYTES >= 3 * largest);
 }
 
 #[test]
+fn the_cache_holds_three_full_size_images_at_every_scale_within_the_host_budget() {
+    // 24 MiB up to 2×; above it, three full-size images.
+    assert_eq!(image_cache_bytes(640), IMAGE_CACHE_BYTES);
+    assert_eq!(image_cache_bytes(1280), IMAGE_CACHE_BYTES);
+    assert_eq!(image_cache_bytes(1600), 3 * 1600 * 1600 * 4);
+    assert_eq!(image_cache_bytes(1920), 3 * 1920 * 1920 * 4);
+    for side in 640..=MAX_SHOWN_SIDE {
+        let full = side as usize * side as usize * 4;
+        assert!(image_cache_bytes(side) >= 3 * full, "{side} px");
+    }
+    assert_eq!(MAX_IMAGE_CACHE_BYTES, image_cache_bytes(MAX_SHOWN_SIDE));
+    // §20: the host's whole memory budget is 60 MB.
+    const { assert!(MAX_IMAGE_CACHE_BYTES < 60_000_000) };
+}
+
+#[test]
 fn the_default_cache_evicts_the_least_recently_used_of_the_largest_kept_images() {
-    let side = MAX_SHOWN_SIDE as usize;
+    let side = 1280;
     let largest = || Image {
-        width: MAX_SHOWN_SIDE,
-        height: MAX_SHOWN_SIDE,
+        width: 1280,
+        height: 1280,
         rgba: vec![0; side * side * 4].into(),
     };
     let mut cache = ImageCache::new(IMAGE_CACHE_BYTES);
@@ -250,6 +319,24 @@ fn the_default_cache_evicts_the_least_recently_used_of_the_largest_kept_images()
     assert!(cache.get(PLUGIN, "a").is_some());
     cache.insert(PLUGIN, "d", largest());
     assert!(cache.get(PLUGIN, "b").is_none());
+    for url in ["a", "c", "d"] {
+        assert!(cache.get(PLUGIN, url).is_some(), "{url}");
+    }
+}
+
+#[test]
+fn a_smaller_budget_evicts_the_least_recently_used_until_it_fits_and_a_larger_one_keeps_more() {
+    let mut cache = ImageCache::new(3 * 4);
+    for url in ["a", "b", "c"] {
+        cache.insert(PLUGIN, url, image(1));
+    }
+    assert!(cache.get(PLUGIN, "a").is_some());
+    cache.set_budget(2 * 4);
+    assert!(cache.get(PLUGIN, "b").is_none());
+    assert!(cache.get(PLUGIN, "c").is_some());
+    assert!(cache.get(PLUGIN, "a").is_some());
+    cache.set_budget(3 * 4);
+    cache.insert(PLUGIN, "d", image(1));
     for url in ["a", "c", "d"] {
         assert!(cache.get(PLUGIN, url).is_some(), "{url}");
     }
@@ -322,20 +409,35 @@ type Outcomes = Arc<Mutex<Vec<Result<Image, ImageError>>>>;
 /// A decoder that keeps each job until the test decodes it, so nothing decodes on the caller's
 /// thread.
 #[derive(Default)]
-struct HeldDecoder(Mutex<Vec<(Read, Decoded)>>);
+struct HeldDecoder(Mutex<Vec<(Read, u32, Decoded)>>);
 
 impl Decoder for HeldDecoder {
-    fn decode(&self, read: Read, done: Decoded) {
-        self.0.lock().unwrap().push((read, done));
+    fn decode(&self, read: Read, side: u32, done: Decoded) {
+        self.0.lock().unwrap().push((read, side, done));
     }
 }
 
 impl HeldDecoder {
     fn run_all(&self) {
         let jobs = std::mem::take(&mut *self.0.lock().unwrap());
-        for (read, done) in jobs {
-            done(read().and_then(|bytes| decode_image(&bytes)));
+        for (read, side, done) in jobs {
+            done(read().and_then(|bytes| decode_image(&bytes, side)));
         }
+    }
+}
+
+/// Decodes any bytes, at once, to a blank square of the side asked: a full-size image without
+/// encoding one.
+struct FullSize;
+
+impl Decoder for FullSize {
+    fn decode(&self, _read: Read, side: u32, done: Decoded) {
+        let bytes = side as usize * side as usize * 4;
+        done(Ok(Image {
+            width: side,
+            height: side,
+            rgba: vec![0; bytes].into(),
+        }));
     }
 }
 
@@ -859,6 +961,105 @@ fn a_failed_decode_is_reported_and_not_loaded_again() {
     assert_eq!(s.client.requests().len(), 1);
 }
 
+// ---- the display scale ------------------------------------------------------------------------------
+
+impl Setup {
+    /// Loads `url` and serves it with a 1 × 1 PNG, the last request the client got.
+    fn fetch(&mut self, url: &str) -> Result<Image, ImageError> {
+        assert_eq!(self.load(url), Ok(None));
+        let index = self.client.requests().len() - 1;
+        self.serve(index, 200, "image/png", png(1, 1))
+    }
+}
+
+#[test]
+fn images_are_kept_at_the_widest_panel_at_2x_until_a_scale_is_set() {
+    let mut s = setup_with(Arc::new(FullSize));
+    assert_eq!(
+        s.fetch("https://img.example.com/a.png").unwrap().width,
+        1280
+    );
+}
+
+#[test]
+fn at_3x_images_are_kept_at_1920_px_and_three_of_them_fit() {
+    let mut s = setup_with(Arc::new(FullSize));
+    s.images.set_scale(3.0);
+    let urls = ["a", "b", "c"].map(|n| format!("https://img.example.com/{n}.png"));
+    for url in &urls {
+        assert_eq!(s.fetch(url).unwrap().width, 1920);
+    }
+    for url in &urls {
+        assert_eq!(s.load(url).unwrap().map(|i| i.width), Some(1920), "{url}");
+    }
+}
+
+#[test]
+fn a_scale_outside_the_range_is_clamped_for_the_images_too() {
+    let mut s = setup_with(Arc::new(FullSize));
+    s.images.set_scale(8.0);
+    assert_eq!(
+        s.fetch("https://img.example.com/a.png").unwrap().width,
+        1920
+    );
+    s.images.set_scale(0.0);
+    assert_eq!(s.fetch("https://img.example.com/b.png").unwrap().width, 640);
+}
+
+#[test]
+fn a_lower_scale_keeps_cached_images_as_decoded_and_evicts_down_to_its_budget() {
+    let mut s = setup_with(Arc::new(FullSize));
+    s.images.set_scale(3.0);
+    let urls = ["a", "b", "c"].map(|n| format!("https://img.example.com/{n}.png"));
+    for url in &urls {
+        s.fetch(url).unwrap();
+    }
+    s.images.set_scale(2.0);
+    // 24 MiB keeps one 1920 px square, the most recently used, as it was decoded.
+    assert_eq!(s.load(&urls[2]).unwrap().map(|i| i.width), Some(1920));
+    assert_eq!(s.load(&urls[0]), Ok(None), "evicted, so fetched again");
+    assert_eq!(s.client.requests().len(), 4);
+}
+
+#[test]
+fn a_higher_scale_keeps_cached_images_without_fetching_them_again() {
+    let mut s = setup_with(Arc::new(FullSize));
+    let url = "https://img.example.com/a.png";
+    s.fetch(url).unwrap();
+    s.images.set_scale(3.0);
+    assert_eq!(s.load(url).unwrap().map(|i| i.width), Some(1280));
+    assert_eq!(s.client.requests().len(), 1);
+    assert_eq!(
+        s.fetch("https://img.example.com/b.png").unwrap().width,
+        1920
+    );
+}
+
+#[test]
+fn a_decode_started_before_the_scale_changed_keeps_its_side() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut s = setup_with(decoder.clone());
+    let url = "https://img.example.com/a.png";
+    assert_eq!(s.load(url), Ok(None));
+    let response = HttpResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: png(2000, 1000),
+    };
+    assert!(s.client.respond(0, Ok(response)));
+    let (exchange, result) = s.delivered.lock().unwrap().pop().unwrap();
+    let finished = s.fetcher.on_response(exchange, result).unwrap();
+    let sink = Arc::clone(&s.decoded);
+    let done: Decoded = Box::new(move |outcome| sink.lock().unwrap().push(outcome));
+    s.images
+        .on_finished(PLUGIN, url, finished.result, done)
+        .unwrap();
+    s.images.set_scale(3.0);
+    decoder.run_all();
+    let image = s.decoded.lock().unwrap().pop().unwrap().unwrap();
+    assert_eq!((image.width, image.height), (1280, 640));
+}
+
 /// A read that returns `bytes`, as for a fetched body.
 fn bytes(bytes: Vec<u8>) -> Read {
     Box::new(move || Ok(bytes))
@@ -868,7 +1069,8 @@ fn bytes(bytes: Vec<u8>) -> Read {
 fn the_thread_decoder_decodes_on_another_thread() {
     let (send, receive) = std::sync::mpsc::channel();
     ThreadDecoder::new(2).decode(
-        bytes(png(3, 2)),
+        bytes(png(3000, 2)),
+        1920,
         Box::new(move |outcome| {
             send.send((std::thread::current().id(), outcome)).unwrap();
         }),
@@ -876,7 +1078,7 @@ fn the_thread_decoder_decodes_on_another_thread() {
     let (thread, outcome) = receive.recv().unwrap();
     assert_ne!(thread, std::thread::current().id());
     let image = outcome.unwrap();
-    assert_eq!((image.width, image.height), (3, 2));
+    assert_eq!((image.width, image.height), (1920, 1), "at the side asked");
 }
 
 #[test]
@@ -897,6 +1099,7 @@ fn the_thread_decoder_runs_at_most_its_workers_at_once_and_queues_the_rest() {
                 released.lock().unwrap().recv().unwrap();
                 Ok(png(1, 1))
             }),
+            1280,
             Box::new(move |outcome| finished.send(outcome).unwrap()),
         );
     }
@@ -922,7 +1125,11 @@ fn a_dropped_thread_decoder_still_finishes_its_queue() {
     let pool = ThreadDecoder::new(1);
     for _ in 0..3 {
         let send = send.clone();
-        pool.decode(bytes(png(1, 1)), Box::new(move |o| send.send(o).unwrap()));
+        pool.decode(
+            bytes(png(1, 1)),
+            1280,
+            Box::new(move |o| send.send(o).unwrap()),
+        );
     }
     drop(pool);
     drop(send);
@@ -936,9 +1143,14 @@ fn a_decode_that_panics_fails_its_image_and_the_worker_goes_on() {
     let first = send.clone();
     pool.decode(
         Box::new(|| panic!("a broken decoder")),
+        1280,
         Box::new(move |o| first.send(o).unwrap()),
     );
-    pool.decode(bytes(png(1, 1)), Box::new(move |o| send.send(o).unwrap()));
+    pool.decode(
+        bytes(png(1, 1)),
+        1280,
+        Box::new(move |o| send.send(o).unwrap()),
+    );
     assert_eq!(
         receive.recv().unwrap(),
         Err(ImageError::Malformed("the decoder crashed".into()))
@@ -960,6 +1172,7 @@ fn the_inline_decoder_decodes_on_the_callers_thread() {
     let (send, receive) = std::sync::mpsc::channel();
     InlineDecoder.decode(
         bytes(b"junk".to_vec()),
+        1280,
         Box::new(move |outcome| {
             send.send((std::thread::current().id(), outcome)).unwrap();
         }),
@@ -970,10 +1183,23 @@ fn the_inline_decoder_decodes_on_the_callers_thread() {
 }
 
 #[test]
+fn the_inline_decoder_decodes_at_the_side_asked() {
+    let (send, receive) = std::sync::mpsc::channel();
+    InlineDecoder.decode(
+        bytes(png(1000, 10)),
+        640,
+        Box::new(move |outcome| send.send(outcome).unwrap()),
+    );
+    let image = receive.recv().unwrap().unwrap();
+    assert_eq!((image.width, image.height), (640, 6));
+}
+
+#[test]
 fn a_failed_read_is_the_images_outcome() {
     let (send, receive) = std::sync::mpsc::channel();
     InlineDecoder.decode(
         Box::new(|| Err(ImageError::Package("gone".into()))),
+        1280,
         Box::new(move |outcome| send.send(outcome).unwrap()),
     );
     assert_eq!(

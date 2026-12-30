@@ -36,8 +36,8 @@ fn decode(c: &mut Criterion) {
     group.sample_size(20);
     for (name, format) in [("png", ImageFormat::Png), ("jpeg", ImageFormat::Jpeg)] {
         let bytes = encoded(format);
-        assert_eq!(decode_image(&bytes).expect("decodes").width, SIDE);
-        group.bench_function(name, |b| b.iter(|| decode_image(black_box(&bytes))));
+        assert_eq!(decode_image(&bytes, 1280).expect("decodes").width, SIDE);
+        group.bench_function(name, |b| b.iter(|| decode_image(black_box(&bytes), 1280)));
     }
     group.finish();
 }

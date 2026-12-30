@@ -6,8 +6,9 @@
 
 use std::collections::HashMap;
 
-/// The core's `IMAGE_CACHE_BYTES`.
-pub const BUDGET: usize = 24 * 1024 * 1024;
+/// The core's image cache at the largest scale: Windows and Linux displays reach 3×, and a store
+/// smaller than the core's cache would drop images the core still counts as sent.
+pub const BUDGET: usize = notcho_core::network::MAX_IMAGE_CACHE_BYTES;
 
 type Key = (String, String);
 

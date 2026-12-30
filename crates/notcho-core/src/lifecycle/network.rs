@@ -12,6 +12,7 @@ use notcho_protocol::bridge::{HostApi, HostCall as PluginCall, HostError, HostEr
 use notcho_protocol::component::{Component, ImageProps, ImageSrc};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::RenderFrame;
+use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::tree::Node;
 use notcho_protocol::wire::NetworkExchange;
 use serde::de::DeserializeOwned;
@@ -57,6 +58,17 @@ impl Lifecycle {
     pub fn with_decoder(mut self, decoder: Arc<dyn Decoder>) -> Self {
         self.images = Images::new(IMAGE_CACHE_BYTES, decoder);
         self
+    }
+
+    /// Keeps the images decoded from now on for the densest of `displays`, or for 2× without
+    /// any (see [`Images::set_scale`]).
+    pub fn displays_changed(&mut self, displays: &[DisplayInfo]) {
+        // `f64::max` skips the NaN, so no display leaves it, which `shown_side` takes as 2×.
+        let densest = displays
+            .iter()
+            .map(DisplayInfo::scale)
+            .fold(f64::NAN, f64::max);
+        self.images.set_scale(densest);
     }
 
     /// Serves `call` if it is `fetch` or `fetch.abort` and the network is wired, with what it

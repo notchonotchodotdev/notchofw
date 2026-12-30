@@ -177,6 +177,7 @@ impl Driver {
         match event {
             HostEvent::DisplaysChanged(displays) => {
                 let shown = notch_displays(&displays, &self.settings.current().display);
+                self.manager.lifecycle().displays_changed(&displays);
                 self.displays = displays;
                 let presented = self.notches.layout(shown, timers);
                 self.presented.extend(presented);

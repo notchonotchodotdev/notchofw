@@ -545,7 +545,8 @@ fn a_plugins_package_and_remote_images_reach_the_presenter_and_are_forgotten_whe
     let timers = Arc::new(ClockScheduler::new(clock.clone()));
     let installed = Installed {
         network: Some(json!({ "hosts": ["img.example.com"] })),
-        assets: BTreeMap::from([(COVER.to_owned(), png(3, 2))]),
+        // Wider than the panel at 3×, so it is kept at 1920 px on the 3× display below.
+        assets: BTreeMap::from([(COVER.to_owned(), png(2000, 1000))]),
     };
     let make = driver_with(
         &data,
@@ -563,7 +564,8 @@ fn a_plugins_package_and_remote_images_reach_the_presenter_and_are_forgotten_whe
         Arc::new(CapturingLogger::new(Level::Debug)),
         64,
     );
-    core.send(from_wire(DISPLAYS)).unwrap();
+    let at_3x = DISPLAYS.replace(r#""scale": 2"#, r#""scale": 3"#);
+    core.send(from_wire(&at_3x)).unwrap();
     wait_until("onLoad", || {
         let jobs = engine.jobs();
         jobs.iter()
@@ -606,7 +608,7 @@ fn a_plugins_package_and_remote_images_reach_the_presenter_and_are_forgotten_whe
     assert_eq!(
         images,
         [
-            (PLUGIN.to_owned(), COVER.to_owned(), 3, 2),
+            (PLUGIN.to_owned(), COVER.to_owned(), 1920, 960),
             (PLUGIN.to_owned(), PHOTO.to_owned(), 4, 5),
         ]
     );

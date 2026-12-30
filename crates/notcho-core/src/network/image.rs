@@ -20,16 +20,53 @@ use crate::permissions::Permissions;
 
 /// The most pixels an image may have a side.
 pub const MAX_IMAGE_SIDE: u32 = 4096;
-/// The most pixels a decoded image keeps a side: the widest panel (640 pt, spec §9.1) at 2×. A
-/// larger image is scaled down to it, keeping its aspect ratio. Not 1920 for 3× displays: a
-/// square image would then take 14.1 MiB, and the cache could keep one (spec §10.5, NOT-291).
-pub const MAX_SHOWN_SIDE: u32 = 1280;
+/// The widest panel in points (spec §9.1).
+const PANEL_WIDTH: f64 = 640.0;
+/// The densest display scale images are kept for (Windows' 300 %); a denser one draws them up.
+const MAX_SCALE: f64 = 3.0;
+/// The scale images are kept for until the host lists its displays, and for a scale that isn't
+/// a number.
+const DEFAULT_SCALE: f64 = 2.0;
+/// The most pixels a decoded image keeps a side, at any scale: the widest panel at 3×.
+pub const MAX_SHOWN_SIDE: u32 = 1920;
 /// Remote images one plugin may have in the [`Fetcher`] at once; more wait in the images' own
 /// queue, so they never fill the queue the plugin's own fetches use.
 pub const MAX_IMAGE_FETCHES: usize = 8;
-/// The cache's budget in decoded bytes, a small share of the host's 60 MB (spec §20): three
-/// images of the largest kept size, and change.
+/// The cache's budget in decoded bytes up to 2×, a small share of the host's 60 MB (spec §20):
+/// three images of the size kept at 2×, and change.
 pub const IMAGE_CACHE_BYTES: usize = 24 * 1024 * 1024;
+/// The cache's budget at the largest scale, three 1920 px squares: what a host that reaches 3×
+/// keeps.
+pub const MAX_IMAGE_CACHE_BYTES: usize = image_cache_bytes(MAX_SHOWN_SIDE);
+
+/// The longest side a decoded image keeps on displays as dense as `scale`: the widest panel in
+/// pixels, with `scale` held to 1×–3× and one that isn't a number taken as 2×.
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the side is between 640 and 1920"
+)]
+pub fn shown_side(scale: f64) -> u32 {
+    let scale = if scale.is_nan() {
+        DEFAULT_SCALE
+    } else {
+        scale.clamp(1.0, MAX_SCALE)
+    };
+    (PANEL_WIDTH * scale).round() as u32
+}
+
+/// The cache's budget when images keep `side` px: [`IMAGE_CACHE_BYTES`], or three full-size
+/// images where that is more.
+#[must_use]
+pub const fn image_cache_bytes(side: u32) -> usize {
+    let three = 3 * side as usize * side as usize * 4;
+    if three > IMAGE_CACHE_BYTES {
+        three
+    } else {
+        IMAGE_CACHE_BYTES
+    }
+}
 
 const FORMATS: [ImageFormat; 4] = [
     ImageFormat::Png,
@@ -94,10 +131,10 @@ impl fmt::Display for ImageError {
 
 impl std::error::Error for ImageError {}
 
-/// Decodes `bytes` by what they are, a GIF to its first frame, scaled down to at most
-/// [`MAX_SHOWN_SIDE`] a side. A header claiming a side over [`MAX_IMAGE_SIDE`] is refused before
-/// any pixel is decoded.
-pub fn decode_image(bytes: &[u8]) -> Result<Image, ImageError> {
+/// Decodes `bytes` by what they are, a GIF to its first frame, scaled down to at most `side` px
+/// a side. A header claiming a side over [`MAX_IMAGE_SIDE`] is refused before any pixel is
+/// decoded.
+pub fn decode_image(bytes: &[u8], side: u32) -> Result<Image, ImageError> {
     let format = image::guess_format(bytes)
         .ok()
         .filter(|format| FORMATS.contains(format))
@@ -111,7 +148,7 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, ImageError> {
         image::ImageError::Limits(_) => ImageError::TooLarge,
         other => ImageError::Malformed(other.to_string()),
     })?;
-    let rgba = shown(decoded.into_rgba8());
+    let rgba = shown(decoded.into_rgba8(), side);
     Ok(Image {
         width: rgba.width(),
         height: rgba.height(),
@@ -119,14 +156,14 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, ImageError> {
     })
 }
 
-/// `rgba` scaled down so its longer side is at most [`MAX_SHOWN_SIDE`]; each side at least 1 px.
-fn shown(rgba: RgbaImage) -> RgbaImage {
+/// `rgba` scaled down so its longer side is at most `most` px; each side at least 1 px.
+fn shown(rgba: RgbaImage, most: u32) -> RgbaImage {
     let longest = rgba.width().max(rgba.height());
-    if longest <= MAX_SHOWN_SIDE {
+    if longest <= most {
         return rgba;
     }
-    // Sides are at most MAX_IMAGE_SIDE, so the product fits in a u32.
-    let scale = |side: u32| (side * MAX_SHOWN_SIDE / longest).max(1);
+    // Sides are at most MAX_IMAGE_SIDE and `most` below it, so the product fits in a u32.
+    let scale = |side: u32| (side * most / longest).max(1);
     image::imageops::thumbnail(&rgba, scale(rgba.width()), scale(rgba.height()))
 }
 
@@ -137,8 +174,9 @@ pub type Read = Box<dyn FnOnce() -> Result<Vec<u8>, ImageError> + Send>;
 
 /// Reads images' bytes and decodes them with [`decode_image`], away from the caller when it can.
 pub trait Decoder: Send + Sync {
-    /// Starts reading and decoding an image; `done` gets the outcome.
-    fn decode(&self, read: Read, done: Decoded);
+    /// Starts reading and decoding an image, kept at most `side` px a side; `done` gets the
+    /// outcome.
+    fn decode(&self, read: Read, side: u32, done: Decoded);
 }
 
 /// The worker threads of the [`ThreadDecoder`] every plugin shares.
@@ -149,7 +187,7 @@ pub const DECODE_WORKERS: usize = 2;
 /// to 64 MiB of pixels before it is scaled down).
 #[derive(Debug)]
 pub struct ThreadDecoder {
-    jobs: mpsc::Sender<(Read, Decoded)>,
+    jobs: mpsc::Sender<(Read, u32, Decoded)>,
 }
 
 impl ThreadDecoder {
@@ -175,26 +213,26 @@ impl ThreadDecoder {
 }
 
 impl Decoder for ThreadDecoder {
-    fn decode(&self, read: Read, done: Decoded) {
+    fn decode(&self, read: Read, side: u32, done: Decoded) {
         // The workers end only when `self` drops, so the queue is always open here.
-        let _sent = self.jobs.send((read, done));
+        let _sent = self.jobs.send((read, side, done));
     }
 }
 
 /// A worker: takes jobs from `queue` until the pool drops. The lock is held only to take a job.
-fn work(queue: &Mutex<Receiver<(Read, Decoded)>>) {
+fn work(queue: &Mutex<Receiver<(Read, u32, Decoded)>>) {
     loop {
         let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
-        let Ok((read, done)) = job else {
+        let Ok((read, side, done)) = job else {
             return;
         };
-        done(read_and_decode(read));
+        done(read_and_decode(read, side));
     }
 }
 
 /// Reads and decodes an image. A read or decode that panics fails the image, not the worker.
-fn read_and_decode(read: Read) -> Result<Image, ImageError> {
-    panic::catch_unwind(AssertUnwindSafe(|| decode_image(&read()?)))
+fn read_and_decode(read: Read, side: u32) -> Result<Image, ImageError> {
+    panic::catch_unwind(AssertUnwindSafe(|| decode_image(&read()?, side)))
         .unwrap_or_else(|_| Err(ImageError::Malformed("the decoder crashed".into())))
 }
 
@@ -203,8 +241,8 @@ fn read_and_decode(read: Read) -> Result<Image, ImageError> {
 pub struct InlineDecoder;
 
 impl Decoder for InlineDecoder {
-    fn decode(&self, read: Read, done: Decoded) {
-        done(read_and_decode(read));
+    fn decode(&self, read: Read, side: u32, done: Decoded) {
+        done(read_and_decode(read, side));
     }
 }
 
@@ -245,13 +283,24 @@ impl ImageCache {
         if size > self.budget {
             return;
         }
-        while self.used + size > self.budget {
-            let evicted = self.entries.remove(0);
-            self.used -= evicted.2.rgba.len();
-        }
+        self.evict(size);
         self.used += size;
         self.entries
             .push((plugin.to_owned(), url.to_owned(), image));
+    }
+
+    /// Keeps at most `budget` bytes from now on, evicting the least recently used until they fit.
+    pub fn set_budget(&mut self, budget: usize) {
+        self.budget = budget;
+        self.evict(0);
+    }
+
+    /// Evicts the least recently used until `room` more bytes fit.
+    fn evict(&mut self, room: usize) {
+        while self.used + room > self.budget {
+            let evicted = self.entries.remove(0);
+            self.used -= evicted.2.rgba.len();
+        }
     }
 
     /// Forgets every image of `plugin`.
@@ -286,6 +335,8 @@ pub enum Purpose {
 pub struct Images {
     cache: ImageCache,
     decoder: Arc<dyn Decoder>,
+    /// The longest side the images decoded from now on keep.
+    side: u32,
     /// Plugin and URL of every image being fetched or decoded.
     loading: Vec<(String, String)>,
     /// Plugin and URL of every image in the fetcher.
@@ -305,12 +356,22 @@ impl Images {
         Self {
             cache: ImageCache::new(cache_bytes),
             decoder,
+            side: shown_side(DEFAULT_SCALE),
             loading: Vec::new(),
             fetching: Vec::new(),
             queued: Vec::new(),
             failed: Vec::new(),
             shown: BTreeSet::new(),
         }
+    }
+
+    /// Keeps the images decoded from now on for displays as dense as `scale`, and sizes the cache
+    /// for three of them (see [`shown_side`], [`image_cache_bytes`]). Cached images stay as they
+    /// were decoded, since decoding again would mean fetching again; a smaller budget evicts the
+    /// least recently used.
+    pub fn set_scale(&mut self, scale: f64) {
+        self.side = shown_side(scale);
+        self.cache.set_budget(image_cache_bytes(self.side));
     }
 
     /// The image at `url` for `caller`: `Some` from the cache, or `None` while it loads, which
@@ -394,7 +455,7 @@ impl Images {
             return;
         }
         self.loading.push(key);
-        self.decoder.decode(read, done);
+        self.decoder.decode(read, self.side, done);
     }
 
     /// Takes the fetch of `plugin`'s image from `url` and hands its bytes to the decoder, whose
@@ -416,7 +477,8 @@ impl Images {
                 return Err(failed.map_or_else(ImageError::Fetch, |r| ImageError::Status(r.status)));
             }
         };
-        self.decoder.decode(Box::new(move || Ok(body)), done);
+        self.decoder
+            .decode(Box::new(move || Ok(body)), self.side, done);
         Ok(())
     }
 

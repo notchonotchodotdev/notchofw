@@ -9,8 +9,10 @@ fn store(budget: usize) -> ImageStore<&'static str> {
 }
 
 #[test]
-fn the_budget_is_the_cores_image_cache() {
-    assert_eq!(BUDGET, 24 * 1024 * 1024);
+fn the_budget_is_the_cores_image_cache_at_the_largest_scale() {
+    // Windows and Linux displays reach 3×, where the core keeps three 1920 px squares.
+    assert_eq!(BUDGET, notcho_core::network::MAX_IMAGE_CACHE_BYTES);
+    assert_eq!(BUDGET, 3 * 1920 * 1920 * 4);
     assert_eq!(ImageStore::<()>::default().budget(), BUDGET);
 }
 
